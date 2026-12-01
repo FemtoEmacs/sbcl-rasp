@@ -1,0 +1,11 @@
+; DepBank sentences (numbered from 1) whose analysis sbcl-rasp changed on
+; purpose; tests/parc560-c2s.out holds their new analyses, in this order.
+; check.lisp compares every other sentence with RASP 3.3a's.
+;
+; 2026-11-29, V1/do_gap-r enabled (main verb "do" with its object moved:
+; "what to do", "something P&G would do"):
+304  ; This is something P&G would do with or without Kao: 0 -> 1 parse
+448  ; ... utilities, which often do well during periods ...: 0 -> 1 parse
+465  ; Most often, they do just that, ...: still 0, better fragments
+542  ; ... research that would be done in Canada: 0 -> 1 parse
+543  ; ... but will do so some time ...: still 0, better fragments

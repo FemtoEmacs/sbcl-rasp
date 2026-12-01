@@ -180,6 +180,27 @@
 (test (exists_file "/") () ())
 (test (exists_file "/no/such/file") () ())
 (test (current_executable ?p) () (nil))
+;; fact tables (29 November 2026): a static predicate of 16 facts or more is
+;; searched, not compiled; the answers are those of a compiled predicate
+(dotimes (i 40) (add-clause `(ft ,i ,(* i i) (sq ,i)) nil))
+(add-clause '(ft "s" text (sq "s")) nil)
+(test (ft 7 ?y ?z) (?y ?z) ((49 (sq 7))))
+(test (ft ?x 81 ?z) (?x) ((9)))
+(test (ft 40 ?y ?z) () ())
+(test (:and (ft ?x ?y ?_z) (integer ?x) (> ?x 37)) (?x ?y) ((38 1444) (39 1521)))
+(test (ft "s" ?y ?z) (?y ?z) ((text (sq "s"))))
+(test (:and (findall ?a (ft ?a ?_b ?_c) ?l) (length ?l ?n)) (?n) ((41)))
+(test (:and (ft 3 ?y ?_z) !) (?y) ((9)))
+;; ... and a clause added later makes it decide again
+(add-clause '(ft 41 1681 (sq 41)) nil)
+(test (ft 41 ?y ?_z) (?y) ((1681)))
+;; a fact whose first argument is a variable matches every call, indexed or not
+(dotimes (i 20) (add-clause `(fv ,i ,i) nil))
+(add-clause '(fv ?_x any) nil)
+(test (fv 5 ?y) (?y) ((5) (any)))
+(test (fv 99 ?y) (?y) ((any)))
+(declare-dynamic '(/ dv 2))
+(test (:and (forall (between 1 10 ?i) (assertz (dv ?i ?i))) (assertz (dv ?_x any)) (dv 5 ?y)) (?y) ((5) (any)))
 ;; errors
 (test (undefined_pred_xyz) () ((:error)))
 

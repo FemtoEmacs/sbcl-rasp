@@ -170,9 +170,12 @@ Options: $debug $parseval $initforms $logfile $memlimit $nparses $outformat $sub
 
 ;;; Disable rules which deal with elliptical dialogue-like text as
 ;;; they tend to overapply elsewhere
+;;; c2s: V1/do_gap-r is enabled: without it the main verb "do" cannot lose its
+;;; object ("what to do", "What did you do?", "something we would do"); on
+;;; DepBank it only adds parses (tests/parc560-changed.txt)
 
 (defparameter +disabled-rules+
-    '(|V1/do_gap-r| |V1/have_gap-r| |V1/be_gap-r| |V1/mod_gap-r|
+    '(|V1/have_gap-r| |V1/be_gap-r| |V1/mod_gap-r|
       |P1/prt-of| |P1/prt-r|
       ))
 

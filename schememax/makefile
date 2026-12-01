@@ -31,7 +31,13 @@ fetch-wasmtime:
 $(WASMTIME_ROOT)/include/wasmtime.h:
 	WASMTIME_ROOT="$(WASMTIME_ROOT)" sh tools/fetch-wasmtime.sh
 src/compiled.o schemer/native-host.o: $(WASMTIME_ROOT)/include/wasmtime.h
-all: schemer-compile schememax $(if $(SDL_LIBS),schememax-gui irene-dixe)
+all: schemer-compile schemer/code.stamp schememax $(if $(SDL_LIBS),schememax-gui irene-dixe)
+# The compiler's machine code, made once and saved (schemer/code-*.cwasm):
+# Wasmtime need not translate compiler.wasm again for every compilation.
+schemer/code.stamp: schemer-compile schemer/compiler.wasm
+	rm -f schemer/code-*.cwasm
+	./schemer-compile --prepare .
+	touch $@
 runtime:
 	$(MAKE) -C femtoscheme release CC="$(CC)"
 schememax: $(OBJECTS) src/term.o src/app.o runtime schemer-compile
@@ -62,11 +68,12 @@ check: schememax check-compiled
 	SCHEMEMAX_NO_INIT=1 ./schememax --eval '(load "tests/run-tests.scm")'
 	! ./schememax --eval '(error "expected test error")'
 clean:
+	rm -f schemer/code-*.cwasm schemer/code.stamp
 	rm -f src/*.o schemer/*.o tests/native-host-test tests/fileprompt-test tests/filename-completion-test schememax schememax-gui irene-dixe tests/search-test
 	$(MAKE) -C femtoscheme clean
 
 .PHONY: app
-app: schememax-gui irene-dixe
+app: schememax-gui irene-dixe schemer/code.stamp
 	rm -rf Schememax.app/Contents/MacOS/scheme
 	mkdir -p Schememax.app/Contents/MacOS/femtoscheme Schememax.app/Contents/MacOS/ttfy \
 	    Schememax.app/Contents/MacOS/scheme/languages Schememax.app/Contents/MacOS/scheme/extensions \
@@ -89,6 +96,8 @@ app: schememax-gui irene-dixe
 	mkdir -p Schememax.app/Contents/MacOS/runtime/wasmtime/lib Schememax.app/Contents/MacOS/schemer
 	cp $(WASMTIME_ROOT)/lib/libwasmtime.dylib Schememax.app/Contents/MacOS/runtime/wasmtime/lib/
 	cp schemer/*.scm schemer/compiler.wasm Schememax.app/Contents/MacOS/schemer/
+	rm -f Schememax.app/Contents/MacOS/schemer/code-*.cwasm
+	cp schemer/code-*.cwasm Schememax.app/Contents/MacOS/schemer/
 	cp $(WASMTIME_ROOT)/LICENSE Schememax.app/Contents/MacOS/runtime/wasmtime/
 
 .PHONY: check-ui

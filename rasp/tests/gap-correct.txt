@@ -1,0 +1,126 @@
+wq-obj-01	What did you read?
+wq-obj-02	What did she fix yesterday?
+wq-obj-03	Which book did they discuss?
+wq-obj-04	Who did you visit in Paris?
+wq-obj-05	Whom did the committee examine?
+wq-obj-06	What will the engineers repair next week?
+wq-obj-07	Which paper did the reviewers reject?
+wq-obj-08	What has she been studying?
+wq-obj-09	What were they carrying?
+wq-obj-10	How many cells did the researchers count?
+wq-subj-01	Who repaired the bridge?
+wq-subj-02	What caused the delay?
+wq-subj-03	Which student wrote this essay?
+wq-subj-04	How many people attended the meeting?
+wq-subj-05	Who has been reading my notes?
+wq-subj-06	What happened?
+wq-prep-01	Who did you talk to?
+wq-prep-02	What are you looking at?
+wq-prep-03	Which drawer did she put the keys in?
+wq-prep-04	Who was the letter written by?
+wq-prep-05	What did they argue about?
+wq-prep-06	Which city did you come from?
+wq-prep-07	Who did you go to the cinema with?
+wq-prep-08	What is this tool used for?
+wq-pied-01	To whom did you send the letter?
+wq-pied-02	With which tool did he open the box?
+wq-pied-03	In which room did they hold the meeting?
+wq-pied-04	About what did they argue?
+wq-pied-05	From which city did you come?
+wq-adj-01	Where did you leave the keys?
+wq-adj-02	When did the train arrive?
+wq-adj-03	Why did she resign?
+wq-adj-04	How did they solve the problem?
+wq-adj-05	Where do you live?
+wq-adj-06	When will the results appear?
+wq-aux-01	What did you do?
+wq-aux-02	What will they do next?
+wq-aux-03	What has he done?
+wq-aux-04	What are you doing?
+wq-aux-05	What should we do about the noise?
+wq-aux-06	What do you have?
+wq-aux-07	What does she have in her bag?
+emb-q-01	I know what you read.
+emb-q-02	She asked who they visited.
+emb-q-03	We wonder which paper the reviewers rejected.
+emb-q-04	Tell me what you are looking at.
+emb-q-05	He forgot where he left the keys.
+emb-q-06	They explained how the machine works.
+emb-q-07	I wonder who repaired the bridge.
+emb-q-08	Nobody knows what happened.
+emb-q-09	I asked her what she was studying.
+emb-q-10	Do you know which city she comes from?
+wh-inf-01	I know what to do.
+wh-inf-02	She decided what to read.
+wh-inf-03	Tell me which book to buy.
+wh-inf-04	They asked who to invite.
+wh-inf-05	We discussed where to go.
+wh-inf-06	He wondered how to fix the engine.
+wh-inf-07	Nobody knew what to say.
+wh-inf-08	I forgot whom to call.
+wh-inf-09	Show me what to look at.
+wh-inf-10	They could not decide which road to take.
+wh-inf-11	It would decide what to do.
+rel-obj-01	The book that I read was long.
+rel-obj-02	The car which she fixed belongs to her brother.
+rel-obj-03	The man whom we met was a doctor.
+rel-obj-04	The paper the reviewers rejected was mine.
+rel-obj-05	I lost the keys that you gave me.
+rel-obj-06	Here is the report which the committee wrote.
+rel-obj-07	The students who the professor praised were happy.
+rel-obj-08	Everything that he said was true.
+rel-obj-09	The bridge they repaired last year collapsed.
+rel-obj-10	She described the house that they bought.
+rel-subj-01	The man who called me left.
+rel-subj-02	The cells that survived grew quickly.
+rel-subj-03	A student who reads every day learns fast.
+rel-subj-04	The drug which caused the reaction was withdrawn.
+rel-subj-05	People who live here like the park.
+rel-subj-06	The committee that wrote the report met today.
+rel-prep-01	The chair that I sat on broke.
+rel-prep-02	The man you spoke to is my uncle.
+rel-prep-03	This is the book I told you about.
+rel-prep-04	The city which she comes from is small.
+rel-prep-05	The tool he cut the rope with was sharp.
+rel-prep-06	That is the problem we worried about.
+rel-prep-07	The friend who I worked with lives in Rome.
+rel-pied-01	The house in which we lived burned down.
+rel-pied-02	The man to whom I sent the letter replied.
+rel-pied-03	The tool with which he cut the rope was sharp.
+rel-pied-04	The reason for which she resigned is unclear.
+rel-pied-05	The period during which the cells grew was short.
+long-01	What did you say that he read?
+long-02	Who do you think she visited?
+long-03	Which paper did they claim the reviewers rejected?
+long-04	What do you believe that the engineers will repair?
+long-05	Who did she say left?
+long-06	Who do you think repaired the bridge?
+long-07	The book that I think you read was long.
+long-08	What did he say that she was looking at?
+long-09	Where did you say that you left the keys?
+long-10	Who did they report that the police arrested?
+cleft-01	It was the book that I read.
+cleft-02	It is Mary who fixed the car.
+cleft-03	It was in Paris that they met.
+cleft-04	It was the engine that he repaired.
+cleft-05	It is this paper which the reviewers rejected.
+free-01	What I need is time.
+free-02	I like what you wrote.
+free-03	Whoever wins the race gets a prize.
+free-04	She ate what he cooked.
+free-05	What they discussed was the budget.
+tough-01	This book is easy to read.
+tough-02	The problem was hard to solve.
+tough-03	That man is difficult to talk to.
+tough-04	The engine is easy to repair.
+tough-05	This question is impossible to answer.
+inf-rel-01	I need a pen to write with.
+inf-rel-02	She found a book to read.
+inf-rel-03	We have nothing to say.
+inf-rel-04	He is looking for a place to live in.
+inf-rel-05	They brought a knife to cut the bread with.
+compar-01	He reads more books than she writes.
+compar-02	She bought more apples than he ate.
+topic-01	This book, I have never read.
+topic-02	The engine, they repaired last week.
+topic-03	That problem, nobody could solve.

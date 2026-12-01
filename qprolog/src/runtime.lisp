@@ -43,9 +43,27 @@
 (defun unknown-pred (p)
   (throw-error (vector 'existence_error 'procedure (vector '/ (pred-name p) (pred-arity p)))))
 
+(defparameter +fact-table-size+ 16
+  "A static predicate of at least this many clauses, all facts, is a fact table.")
+
+(defun fact-table-p (p)
+  "Is P a fact table: static, at least +fact-table-size+ clauses, none with a body?"
+  (and (>= (pred-nclauses p) +fact-table-size+)
+       (do ((c (pred-first p) (clause-next c))) ((null c) t)
+         (when (clause-body c) (return nil)))))
+
 (defun enter-pred (p)
-  "Entry stub: first call of a predicate that has not been compiled yet."
+  "Entry stub: first call of a predicate that has not been compiled yet.
+A fact table is not compiled: it is searched as a dynamic predicate is,
+through the first-argument hash index (dyn-entry), its facts matched
+without code of their own.  Compiling costs some 6.5 ms a clause, so a table
+of a few thousand facts (RASP's analyses, VALEX's frames) took minutes; the
+search costs no more than a compiled call's (29 November 2026).  Adding a
+clause makes the stub decide again."
   (cond ((pred-dynamic p)
+         (setf (pred-entry p) (lambda () (dyn-entry p)))
+         (dyn-entry p))
+        ((and (pred-first p) (fact-table-p p))
          (setf (pred-entry p) (lambda () (dyn-entry p)))
          (dyn-entry p))
         ((pred-first p) (compile-pred p) (funcall (the function (pred-entry p))))

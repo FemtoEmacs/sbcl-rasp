@@ -58,9 +58,33 @@ static int nibble(char c)
     return -1;
 }
 
+/* The compiler's machine code, saved beside compiler.wasm in ROOT/schemer
+ * (sc_code_load): made once, then loaded in milliseconds. */
+static sc_code *compiler_code(const char *root, char **error)
+{
+    char module_path[4096], directory[4096];
+    size_t size = 0;
+    if (snprintf(module_path, sizeof module_path, "%s/schemer/compiler.wasm", root)
+            >= (int)sizeof module_path) return NULL;
+    snprintf(directory, sizeof directory, "%s/schemer", root);
+    char *bytes = read_all(module_path, &size);
+    if (!bytes) { *error = strdup("Cannot read the compiler module"); return NULL; }
+    sc_code *code = sc_code_load((unsigned char *)bytes, size, directory, error);
+    free(bytes);
+    return code;
+}
+
 int main(int argc, char **argv)
 {
     int source = 0, strict = 0, i = 1;
+    /* schemer-compile --prepare ROOT: save the compiler's machine code */
+    if (argc == 3 && !strcmp(argv[1], "--prepare")) {
+        char *error = NULL;
+        sc_code *code = compiler_code(argv[2], &error);
+        if (!code) { fprintf(stderr, "%s\n", error ? error : "Cannot prepare the compiler"); return 1; }
+        sc_code_free(code);
+        return 0;
+    }
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "--source")) source = 1;
         else if (!strcmp(argv[i], "--strict")) strict = 1;
@@ -71,21 +95,18 @@ int main(int argc, char **argv)
         return 2;
     }
     const char *input = argv[i], *output_path = argv[i + 1], *root = argv[i + 2];
-    char module_path[4096];
-    if (snprintf(module_path, sizeof module_path, "%s/schemer/compiler.wasm", root)
-            >= (int)sizeof module_path) return 2;
-    size_t size = 0, n = 0;
-    char *bytes = read_all(module_path, &size), *text = read_all(input, &n);
-    if (!bytes || !text) {
-        fprintf(stderr, "Cannot read compiler module or input\n");
-        free(bytes); free(text); return 1;
+    size_t n = 0;
+    char *text = read_all(input, &n);
+    if (!text) {
+        fprintf(stderr, "Cannot read compiler input\n");
+        return 1;
     }
     char *request = source ? source_request(text, n, strict) : text;
     if (source) free(text);
-    if (!request) { free(bytes); return 1; }
+    if (!request) return 1;
     char *error = NULL, *value = NULL, *output = NULL;
-    sc_module *module = sc_module_open((unsigned char *)bytes, size, NULL, NULL, &error);
-    free(bytes);
+    sc_code *code = compiler_code(root, &error);
+    sc_module *module = code ? sc_module_open_code(code, NULL, NULL, &error) : NULL;
     int ok = module != NULL;
     if (ok) {
         sc_module_set_input(module, request);
@@ -123,6 +144,7 @@ int main(int argc, char **argv)
     if (!ok) fprintf(stderr, "Cannot write compiler output\n");
 done:
     sc_module_close(module);
+    sc_code_free(code);
     free(error); free(value); free(output);
     return ok ? 0 : 1;
 }

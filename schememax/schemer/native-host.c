@@ -112,10 +112,14 @@ static wasm_trap_t *host(void *data,wasmtime_caller_t *caller,const wasmtime_val
  case 12:s=tostr(m,&a[0]);if(!s)return trap_text("Invalid editor request");text=m->editor?m->editor(s,m->user):strdup("error No editor callback installed");free(s);if(!text)return trap_text("Editor callback failed");int ok=fromstr(m,text,r);free(text);if(!ok)return trap_text("Cannot construct editor response");break;
  }return NULL;
 }
-sc_module *sc_module_open(const unsigned char *bytes,size_t size,sc_editor_fn editor,void *user,char **error){
+static void ensure_engine(void){
  if(!engine){wasm_config_t *cfg=wasm_config_new();wasmtime_config_wasm_gc_set(cfg,true);wasmtime_config_wasm_exceptions_set(cfg,true);wasmtime_config_wasm_tail_call_set(cfg,true);engine=wasm_engine_new_with_config(cfg);}
+}
+/* An instance of MODULE (which the new sc_module owns from now on). */
+static sc_module *open_module(wasmtime_module_t *module,sc_editor_fn editor,void *user,char **error){
+ ensure_engine();
  sc_module *m=calloc(1,sizeof *m);m->store=wasmtime_store_new(engine,NULL,NULL);m->ctx=wasmtime_store_context(m->store);m->editor=editor;m->user=user;
- wasmtime_error_t *e=wasmtime_module_new(engine,bytes,size,&m->module);if(e){*error=errtext(e,NULL);sc_module_close(m);return NULL;}
+ m->module=module;wasmtime_error_t *e;
  wasm_importtype_vec_t imports;wasmtime_module_imports(m->module,&imports);wasmtime_extern_t *ext=calloc(imports.size,sizeof *ext);
  const char *names[]={"write_char","write_flonum","abort","now","math","math2","flonum_char","number_char","number_end","table","file","poll","editor"};
  for(size_t i=0;i<imports.size;i++){const wasm_name_t *name=wasm_importtype_name(imports.data[i]),*module=wasm_importtype_module(imports.data[i]);int op=-1;for(int k=0;k<13;k++)if(strlen(names[k])==name->size&&!memcmp(names[k],name->data,name->size))op=k;
@@ -124,6 +128,87 @@ sc_module *sc_module_open(const unsigned char *bytes,size_t size,sc_editor_fn ed
  }
  wasm_trap_t *trap=NULL;e=wasmtime_instance_new(m->ctx,m->module,ext,imports.size,&m->instance,&trap);free(ext);wasm_importtype_vec_delete(&imports);
  if(e||trap){*error=errtext(e,trap);sc_module_close(m);return NULL;}return m;
+}
+sc_module *sc_module_open(const unsigned char *bytes,size_t size,sc_editor_fn editor,void *user,char **error){
+ ensure_engine();
+ wasmtime_module_t *module=NULL;wasmtime_error_t *e=wasmtime_module_new(engine,bytes,size,&module);
+ if(e){*error=errtext(e,NULL);return NULL;}
+ return open_module(module,editor,user,error);
+}
+
+/* ------------------------------------------------------------------
+ * Compiled code kept and saved.  Wasmtime turns a module's WebAssembly
+ * into machine code before running it; for the compiler (compiler.wasm)
+ * that takes seconds, and it was done for every compilation.  sc_code
+ * keeps the machine code for as many instances as wanted, and saves it in
+ * DIRECTORY under the fingerprint of the WebAssembly, so that the next
+ * start loads it in milliseconds.  A saved file that this Wasmtime cannot
+ * use (another version, another processor) is ignored and replaced.
+ * ------------------------------------------------------------------ */
+struct sc_code { wasmtime_module_t *module; };
+
+static unsigned long long fingerprint(const unsigned char *bytes,size_t size)
+{
+ unsigned long long h=1469598103934665603ULL;          /* FNV-1a, 64 bits */
+ for(size_t i=0;i<size;i++){h^=bytes[i];h*=1099511628211ULL;}
+ return h^(unsigned long long)size;
+}
+
+sc_code *sc_code_load(const unsigned char *bytes,size_t size,const char *directory,char **error)
+{
+ char path[4096],temp[4200];
+ wasmtime_module_t *module=NULL;
+ wasmtime_error_t *e;
+ ensure_engine();
+ if(directory){
+  snprintf(path,sizeof path,"%s/code-%016llx.cwasm",directory,fingerprint(bytes,size));
+  e=wasmtime_module_deserialize_file(engine,path,&module);
+  if(e){
+   wasmtime_error_delete(e);
+   module=NULL;
+  }
+ }
+ if(!module){
+  e=wasmtime_module_new(engine,bytes,size,&module);
+  if(e){*error=errtext(e,NULL);return NULL;}
+  if(directory){
+   /* saved under another name first, then renamed: never half a file */
+   wasm_byte_vec_t code;
+   e=wasmtime_module_serialize(module,&code);
+   if(e)
+    wasmtime_error_delete(e);
+   else{
+    FILE *f;
+    snprintf(temp,sizeof temp,"%s.%ld.tmp",path,(long)time(NULL));
+    f=fopen(temp,"wb");
+    if(f){
+     int ok=fwrite(code.data,1,code.size,f)==code.size;
+     if(fclose(f))
+      ok=0;
+     if(!ok||rename(temp,path))
+      remove(temp);
+    }
+    wasm_byte_vec_delete(&code);
+   }
+  }
+ }
+ sc_code *c=calloc(1,sizeof *c);
+ if(!c)abort();
+ c->module=module;
+ return c;
+}
+
+sc_module *sc_module_open_code(sc_code *c,sc_editor_fn editor,void *user,char **error)
+{
+ return open_module(wasmtime_module_clone(c->module),editor,user,error);
+}
+
+void sc_code_free(sc_code *c)
+{
+ if(!c)
+  return;
+ wasmtime_module_delete(c->module);
+ free(c);
 }
 void sc_module_set_input(sc_module *m,const char *input){free(m->compiler_input);m->compiler_input=strdup(input);}
 int sc_module_run(sc_module *m,int invoke,char **value,char **output,char **error){

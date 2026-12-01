@@ -9,7 +9,9 @@
 ;;;;     those listed in known-bad-open.txt, which are known open problems;
 ;;;;  3. the parser alone, on the 560 DepBank sentences, must give exactly the
 ;;;;     analyses stored in parc560-not-ne-ccl-t0.out (made by the original
-;;;;     RASP 3.3a), apart from how each Lisp escapes symbol names.
+;;;;     RASP 3.3a), apart from how each Lisp escapes symbol names, except for
+;;;;     the sentences listed in parc560-changed.txt, changed on purpose by a
+;;;;     grammar change: those must give the analyses in parc560-c2s.out.
 ;;;;
 ;;;; The exit code is 0 when all pass, 1 otherwise.
 
@@ -163,6 +165,25 @@ running *JOBS* processes at a time."
         (with-input-from-string (s (canonical (subseq text 0 end)))
           (loop for line = (read-line s nil nil) while line collect line))))))
 
+;;; The output as sentences: each starts at its line "(words) N ; (scores)".
+
+(declaim (ftype (function (list) list) sentence-blocks))
+(defun sentence-blocks (lines)
+  (let ((blocks '()) (current '()))
+    (dolist (line lines)
+      (when (and (parse-count line) current)
+        (push (nreverse current) blocks)
+        (setf current '()))
+      (push line current))
+    (when current (push (nreverse current) blocks))
+    (nreverse blocks)))
+
+(declaim (ftype (function () list) changed-sentences))
+(defun changed-sentences ()
+  "The numbers (from 1) of the DepBank sentences listed in parc560-changed.txt."
+  (mapcar (lambda (id) (parse-integer id :junk-allowed t))
+          (read-ids "parc560-changed.txt")))
+
 (declaim (ftype (function () boolean) depbank-identical-p))
 (defun depbank-identical-p ()
   (let ((output (path "bin/depbank-check.out")))
@@ -171,14 +192,31 @@ running *JOBS* processes at a time."
                         :input (path "prob/greval/DepBank/parc560/test.not-ne.stag.data")
                         :output output :if-output-exists :supersede
                         :error nil :environment (environment))
-    (let* ((expected (file-lines (path "tests/parc560-not-ne-ccl-t0.out")))
-           (got (file-lines output))
-           (differing (loop for a in expected for b in got
-                            for k from 1
-                            unless (string= a b) collect k)))
-      (format t "DepBank, parser only: ~D vs ~D lines, ~D differing~@[ (first: line ~D)~]~%"
-              (length expected) (length got) (length differing) (first differing))
-      (and (null differing) (= (length expected) (length got))))))
+    (let* ((expected (sentence-blocks (file-lines (path "tests/parc560-not-ne-ccl-t0.out"))))
+           (changed (changed-sentences))
+           (recorded (let ((file (path "tests/parc560-c2s.out")))
+                       (and (probe-file file) (sentence-blocks (file-lines file)))))
+           (got (sentence-blocks (file-lines output)))
+           (differing '()))
+      (unless (= (length changed) (length recorded))
+        (format t "DepBank: parc560-changed.txt lists ~D sentences, parc560-c2s.out has ~D~%"
+                (length changed) (length recorded)))
+      (loop for want in expected
+            for have in got
+            for k from 1
+            for position = (position k changed)
+            for target = (if position (nth position recorded) want)
+            unless (equal target have) do (push k differing))
+      (setf differing (nreverse differing))
+      (format t "DepBank, parser only: ~D sentences, ~D as in RASP 3.3a, ~D changed as recorded~@[, ~D DIFFERING: ~{~D~^ ~}~]~%"
+              (length got)
+              (count-if (lambda (k) (not (or (member k changed) (member k differing))))
+                        (loop for k from 1 to (length got) collect k))
+              (count-if (lambda (k) (not (member k differing))) changed)
+              (and differing (length differing)) differing)
+      (and (null differing)
+           (= (length expected) (length got))
+           (= (length changed) (length recorded))))))
 
 ;;; Main
 

@@ -1,9 +1,10 @@
 # sbcl-rasp: build and test every component from here.
 #   make         build RASP and, on macOS, the Browsered helper
 #   make check   run the RASP and qprolog tests
+#   make check-gaps  measure how RASP handles gaps (a report, not a test)
 SBCL ?= sbcl
 
-.PHONY: all rasp browsered qprolog check clean
+.PHONY: all rasp browsered qprolog check check-gaps clean
 
 all: rasp browsered qprolog
 
@@ -15,6 +16,9 @@ browsered:
 
 qprolog:
 	@echo "qprolog: nothing to build (it is loaded by SBCL at run time)."
+
+check-gaps: rasp
+	$(MAKE) -C rasp check-gaps
 
 check: rasp
 	$(MAKE) -C rasp check

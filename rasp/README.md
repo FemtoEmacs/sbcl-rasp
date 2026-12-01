@@ -47,6 +47,8 @@ the original files is in `docs/changes-from-rasp-3.3a.patch`. In short:
   "1 9 9 0"), and the sentence splitter no longer cuts DOIs;
 - the tagger passes several tags per word to the parser, and knows a few more
   words;
+- main verb "do" can lose its object ("decide what to do"), and "file.pdf."
+  ends a sentence;
 - RASP rejects doubled function words ("evaluated for for reproducibility")
   and function words read as names ("an of antigen presentation"), which the
   original accepted;
@@ -61,9 +63,22 @@ the original files is in `docs/changes-from-rasp-3.3a.patch`. In short:
 2. the sentences of `tests/known-bad.txt` must be rejected, except the open
    problems listed in `tests/known-bad-open.txt`;
 3. the parser's analyses of the 560 DepBank sentences must be identical to
-   those of the original RASP 3.3a.
+   those of the original RASP 3.3a, except for the sentences listed in
+   `tests/parc560-changed.txt`, changed on purpose, which must give the
+   analyses recorded in `tests/parc560-c2s.out`.
 
-A change to RASP is accepted only when all three pass.
+A change to RASP is accepted only when all three pass. `make check` then runs
+`facts/check-facts.lisp`, the tests of `facts/rasp-facts.lisp`, which turns
+RASP's analyses into facts for qprolog (`../qprolog`): on DepBank and the
+sentences of `tests/` and `facts/difficult.txt`, RASP's output rebuilt from
+the facts alone must be identical to RASP's own, and the facts must satisfy
+the invariants of `facts/invariants.lisp` (a Prolog program).
+
+`make check-gaps` measures how RASP handles gaps ("What did you read?" against
+"What did you read it?"): `tests/gaps.lisp` runs the sentences of
+`tests/gap-correct.txt` and `tests/gap-bad.txt` and writes, per construction,
+how many RASP got right to `tests/gap-results.sexp`. It is a report, not a
+test; `tests/gap-baseline.sexp` is its first run.
 
 ## Licence and credits
 

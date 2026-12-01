@@ -54,7 +54,12 @@
               ((stringp a) :var)
               (t a)))))
 
-(defun atomic-key-p (k) (or (symbolp k) (numberp k)))
+;;; A clause whose first argument is a variable (key :var) matches every
+;;; call, so it is not atomic: a predicate with one is not hashed, since a
+;;; call that looked only in its key's bucket would miss it.  (Before
+;;; 29 November 2026 :var counted as atomic, and such a dynamic predicate of
+;;; 8 clauses or more, called with an atomic first argument, lost them.)
+(defun atomic-key-p (k) (and (or (symbolp k) (numberp k)) (not (eq k :var))))
 
 (defun invalidate (p)
   (unless (pred-dynamic p)

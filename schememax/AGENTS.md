@@ -6,8 +6,14 @@ migration, retaining legacy handlers temporarily and requiring no Node.js.
 - The C editor stays native. Schemer compiles compatible code to WasmGC;
   Wasmtime is embedded through its C API. Never introduce a JavaScript engine
   or a Node dependency, including in the permanent tests or build scripts.
-- Keep the compiler isolated from editor macros. schemer-compile runs the
-  self-hosted schemer/compiler.wasm through Wasmtime, with direct process arguments.
+- Keep the compiler isolated from editor macros. The editor runs the
+  self-hosted schemer/compiler.wasm in its own process (src/compiled.c), a
+  fresh Wasmtime instance per request, with no editor callback and no file
+  but its request; schemer-compile does the same for make and the tests.
+  The compiler's machine code is made once and saved as schemer/code-*.cwasm
+  (sc_code_load: the name is the fingerprint of compiler.wasm, and a file
+  this Wasmtime cannot use is replaced): never translate compiler.wasm for
+  each compilation again (13 s on a slow machine, 5 s on the user's Mac).
   Never interpolate source or paths into shell commands.
 - Use finalized exception handling for Wasmtime. Browsers accepting legacy
   `try`/`catch` does not prove a module will validate in the native runtime.

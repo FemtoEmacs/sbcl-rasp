@@ -291,7 +291,9 @@ void display(window_t *wp, int flag)
 	int i, j, k, nch;
 	buffer_t *bp = wp->w_bufp;
 	point_t wrap_end;
+	int found, tries = 0;
 
+again:
 	/* Recompute the visual row start after resizing or editing. */
 	if (wrap_row_end(bp, bp->b_page) != NOMARK)
 		bp->b_page = segstart(bp, lnstart(bp, bp->b_page), bp->b_page);
@@ -325,11 +327,13 @@ void display(window_t *wp, int flag)
 	j = 0;
 	bp->b_epage = bp->b_page;
 	wrap_end = wrap_row_end(bp, bp->b_epage);
+	found = 0;
 
 	/* paint screen from top of page until we hit maxline */
 	while (1) {
 		/* reached point - store the cursor position */
 		if (bp->b_point == bp->b_epage) {
+			found = 1;
 			bp->b_row = i;
 			bp->b_col = wrap_end != NOMARK && j >= screen_cols() ? screen_cols() - 1 : j;
 		}
@@ -391,6 +395,14 @@ void display(window_t *wp, int flag)
 			++i;
 		}
 		bp->b_epage = bp->b_epage + nch;
+	}
+
+	/* Point was not on the page a command left (it moved point past the
+	 * page's end): show it, rather than put the cursor at a row kept from
+	 * before, outside the window -- the mode line or the minibuffer. */
+	if (!found && tries++ == 0) {
+		bp->b_epage = bp->b_point;
+		goto again;
 	}
 
 	/* replacement for clrtobot() to bottom of window */

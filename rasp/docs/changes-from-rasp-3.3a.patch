@@ -1,7 +1,7 @@
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/Makefile /home/claude/sbcl-rasp/Makefile
---- a/Makefile	2020-12-15 16:02:07.000000000 -0300
-+++ b/Makefile	2026-10-14 00:29:38.254650895 -0300
-@@ -1,104 +1,61 @@
+--- a/Makefile
++++ b/Makefile
+@@ -1,104 +1,66 @@
 -ARCH = $(shell uname -m | sed "s/i.86/ix86/")_$(shell uname -s | tr "[:upper:]" "[:lower:]")
 -ifeq ($(ARCH), ix86_darwin)
 -   ifeq ($(shell sysctl -n hw.optional.x86_64), 1)
@@ -18,7 +18,8 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +# the sources (third_party/) and is built once.
 +#
 +#   make          build everything into bin/<arch>/
-+#   make check    run the tests (tests/check.lisp)
++#   make check    run the tests (tests/check.lisp, facts/check-facts.lisp)
++#   make check-gaps  measure how RASP handles gaps (tests/gaps.lisp)
 +#   make clean    remove what make built
 +
 +ARCH := $(shell uname -m | sed "s/i.86/ix86/")_$(shell uname -s | tr "[:upper:]" "[:lower:]")
@@ -28,7 +29,7 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +SBCL_HEAP ?= 4096
 +FLEXVER := 2.6.4
 +
-+.PHONY: all check clean
++.PHONY: all check check-gaps clean
 +
 +all: $(B)/sentence $(B)/token $(B)/label $(B)/morpha \
 +     tag/auxiliary_files/seclarge-c2s.lex $(B)/gde-sbcl
@@ -68,13 +69,17 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +$(B)/gde-sbcl: gde/build-sbcl.lisp $(wildcard gde/cgde/*.lsp gde/cpar/*.lsp prob/code/*.lsp) \
 +    $(wildcard prob/data/tsg15*) | $(B)
 +	$(SBCL) --dynamic-space-size $(SBCL_HEAP) --non-interactive --load gde/build-sbcl.lisp
++
++check: all
++	$(SBCL) --script tests/check.lisp
++	$(SBCL) --script facts/check-facts.lisp
  
 -BINS = aux sentence token label morpha gde
 -
 -.PHONY: $(BINS)
 -all: $(BINS)
-+check: all
-+	$(SBCL) --script tests/check.lisp
++check-gaps: all
++	$(SBCL) --script tests/gaps.lisp
  
  clean:
 -	rm -rf bin/$(ARCH)
@@ -164,6 +169,584 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 -	curl https://github.com/Clozure/ccl/releases/download/v$(CCLVERSION)/$(CCLARCH).tar.gz -LRo $@
 -
 +	rm -rf $(B) tag/auxiliary_files/seclarge-c2s.lex
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/facts/check-facts.lisp /home/claude/sbcl-rasp/facts/check-facts.lisp
+--- a/facts/check-facts.lisp
++++ b/facts/check-facts.lisp
+@@ -0,0 +1,272 @@
++;;;; check-facts.lisp -- tests of rasp-facts.lisp, RASP's analyses as qprolog facts.
++;;;;
++;;;; Run from the rasp directory, after make:   sbcl --script facts/check-facts.lisp
++;;;; (make check runs it).  For each corpus -- DepBank's 560 sentences, the
++;;;; sentences of tests/*.txt, and facts/difficult.txt -- RASP gives up to
++;;;; five analyses a sentence (-o gt -n 5), and:
++;;;;
++;;;;  1. the round trip: RASP's output is rebuilt from the facts alone and
++;;;;     compared, token by token, with RASP's own output read by a separate
++;;;;     tokenizer (parentheses, atoms without their |bars|, numbers by
++;;;;     value): nothing may be lost, added or changed;
++;;;;  2. the invariants: qprolog (../qprolog) loads the facts and the clauses
++;;;;     of facts/invariants.lisp, and no bad-... predicate may have a
++;;;;     solution; the time each corpus takes to load is reported, and the
++;;;;     time VALEX's frames (valex/valex-lrec5.lex) take as facts.
++;;;;
++;;;; The exit code is 0 when all pass, 1 otherwise.
++
++(defvar cl-user::*rasp-facts-library* t)
++
++(defpackage #:rasp-facts-check (:use #:common-lisp))
++(in-package #:rasp-facts-check)
++
++(declaim (optimize (safety 3) (debug 2) (speed 0)))
++
++(defparameter *root*
++  (truename (merge-pathnames "../" (make-pathname :name nil :type nil :defaults *load-truename*)))
++  "The rasp directory.")
++
++(declaim (ftype (function (string) pathname) path))
++(defun path (relative) (merge-pathnames relative *root*))
++
++(load (path "facts/rasp-facts.lisp"))
++
++;;; qprolog, quietly
++(let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
++  (load (path "../qprolog/load.lisp")))
++
++(defparameter *work*
++  (let ((dir (format nil "~Abin/facts-check/" (namestring *root*))))
++    (ensure-directories-exist dir)
++    dir)
++  "Where the outputs and the facts go.")
++
++;;; Running RASP
++
++(declaim (ftype (function (string list pathname) string) run-rasp))
++(defun run-rasp (script args input)
++  "RASP's output for INPUT (a file), by SCRIPT with ARGS."
++  (with-output-to-string (out)
++    (with-open-file (in input :external-format :latin-1)
++      (sb-ext:run-program "/bin/sh" (cons (namestring (path script)) args)
++                          :input in :output out :error nil
++                          :environment (cons "RASP_LISP=sbcl" (sb-ext:posix-environ))
++                          :external-format :latin-1))))
++
++(declaim (ftype (function (string) pathname) sentences-file))
++(defun sentences-file (name)
++  "The sentences of tests/NAME (id<TAB>sentence), one a line, in a file of their own."
++  (let ((out-path (merge-pathnames (concatenate 'string name ".lines") *work*)))
++    (with-open-file (in (path (concatenate 'string "tests/" name)) :external-format :utf-8)
++      (with-open-file (out out-path :direction :output :if-exists :supersede :external-format :utf-8)
++        (loop for line = (read-line in nil nil)
++              while line
++              for tab = (position #\Tab line)
++              when tab do (write-line (subseq line (1+ tab)) out))))
++    out-path))
++
++;;; Test 1: the round trip
++
++(declaim (ftype (function (string) list) tokens))
++(defun tokens (text)
++  "The tokens of RASP's output TEXT: :open, :close, :semi, or an atom's text;
++a number is read, so that -7.755 and -7.7550 are one token."
++  (let ((n (length text)) (i 0) (out '()))
++    (flet ((delimiter-p (c) (member c '(#\Space #\Tab #\Newline #\Return #\( #\) #\;))))
++      (loop
++        (loop while (and (< i n) (member (char text i) '(#\Space #\Tab #\Newline #\Return))) do (incf i))
++        (when (>= i n) (return (nreverse out)))
++        (let ((c (char text i)))
++          (cond ((char= c #\() (push :open out) (incf i))
++                ((char= c #\)) (push :close out) (incf i))
++                ((char= c #\;) (push :semi out) (incf i))
++                (t
++                 (let ((name (make-string-output-stream)))
++                   (loop while (and (< i n) (not (delimiter-p (char text i))))
++                         do (let ((ch (char text i)))
++                              (cond ((char= ch #\\) (write-char (char text (1+ i)) name) (incf i 2))
++                                    ((char= ch #\|)
++                                     (incf i)
++                                     (loop until (char= (char text i) #\|)
++                                           do (when (char= (char text i) #\\) (incf i))
++                                              (write-char (char text i) name)
++                                              (incf i))
++                                     (incf i))
++                                    (t (write-char ch name) (incf i)))))
++                   (let* ((s (get-output-stream-string name))
++                          (num (and (plusp (length s))
++                                    (or (digit-char-p (char s 0)) (member (char s 0) '(#\- #\+ #\.)))
++                                    (let ((*read-eval* nil) (*read-default-float-format* 'single-float))
++                                      (ignore-errors (let ((x (read-from-string s))) (and (numberp x) x)))))))
++                     (push (or num s) out))))))))))
++
++(declaim (ftype (function (string) string) bars))
++(defun bars (text)
++  "TEXT as a |barred| atom."
++  (with-output-to-string (out)
++    (write-char #\| out)
++    (loop for c across text do (when (member c '(#\| #\\)) (write-char #\\ out)) (write-char c out))
++    (write-char #\| out)))
++
++(declaim (ftype (function (list) string) rebuild))
++(defun rebuild (facts)
++  "RASP's output, rebuilt from FACTS (the forms (<- (...)) of rasp-facts.lisp) alone."
++  (let ((by-sentence (make-hash-table)))
++    (dolist (f facts)
++      (let ((fact (second f)))
++        (push fact (gethash (second fact) by-sentence))))
++    (with-output-to-string (out)
++      (loop for s in (sort (loop for k being the hash-keys of by-sentence collect k) #'<)
++            for fs = (reverse (gethash s by-sentence))
++            do (flet ((of (kind) (remove-if-not (lambda (x) (string= (symbol-name (car x)) kind)) fs)))
++                 (let* ((sentence (first (of "SENTENCE")))
++                        (words (sort (of "WORD") #'< :key #'third))
++                        (scores (sort (of "SCORE") #'< :key #'third))
++                        (nodes (of "NODE")) (leaves (of "LEAF")) (atoms (of "ATOM")) (grs (of "GR"))
++                        (analyses (sort (remove-duplicates (mapcar #'third (append nodes leaves atoms))) #'<)))
++                   (format out "(~{~A~^ ~}) ~D ; (~{~A~^ ~})~%"
++                           (mapcar (lambda (w) (bars (fourth w))) words) (fourth sentence)
++                           (mapcar #'fourth scores))
++                   (dolist (a analyses)
++                     (labels ((node-p (x) (string= (symbol-name (car x)) "NODE"))
++                              ;; (node S A N "rule" P K FROM TO), (leaf S A N P K I "lemma" "TAG"),
++                              ;; (atom S A N P K "text"): the parent and the place
++                              (parent-of (x) (if (node-p x) (sixth x) (fifth x)))
++                              (place-of (x) (if (node-p x) (seventh x) (sixth x)))
++                              (daughters (p)
++                                (sort (remove-if-not (lambda (x) (and (= (third x) a) (= (parent-of x) p)))
++                                                     (append nodes leaves atoms))
++                                      #'< :key #'place-of))
++                              (text (x)
++                                (let ((kind (symbol-name (car x))))
++                                  (cond ((string= kind "NODE")
++                                         (format nil "(~A~{ ~A~})" (bars (fifth x))
++                                                 (mapcar #'text (daughters (fourth x)))))
++                                        ((string= kind "LEAF")
++                                         (bars (format nil "~A:~D_~A" (eighth x) (seventh x) (ninth x))))
++                                        (t (bars (seventh x)))))))
++                       (format out "tree-rasp: ~D~%~A~%" a (text (first (daughters 0))))
++                       (format out "gr-list: ~D~%" a)
++                       (dolist (g (sort (remove-if-not (lambda (x) (= (third x) a)) grs) #'< :key #'fourth))
++                         (format out "(~A~{ ~A~})~%" (bars (fifth g))
++                                 (mapcar (lambda (arg)
++                                           (if (string= (symbol-name (car arg)) "W")
++                                               (bars (format nil "~A:~D_~A" (third arg) (second arg) (fourth arg)))
++                                               (bars (second arg))))
++                                         (sixth g))))))
++                   (terpri out)))))))
++
++;;; The tree as rebuilt above takes the rule from the right slot
++(declaim (ftype (function (list) t) check-node-shape))
++(defun check-node-shape (fact)
++  (assert (stringp (fifth fact)) () "node without a rule: ~S" fact))
++
++(declaim (ftype (function (string string fixnum) (values boolean list fixnum)) round-trip))
++(defun round-trip (name output base)
++  "Test 1 on OUTPUT, RASP's output for corpus NAME: true when the rebuilt
++output has exactly RASP's tokens; also the facts and the number of
++sentences.  The sentences are numbered from BASE + 1, so that the corpora
++can share one qprolog database."
++  (let* ((sentences (rasp-facts:read-rasp-output output))
++         (facts-text (with-output-to-string (out)
++                       (loop for s in sentences for k from (1+ base) do (rasp-facts:write-facts k s out))))
++         (facts (let ((*package* (find-package '#:rasp-facts)) (*read-eval* nil))
++                  (with-input-from-string (in facts-text)
++                    (loop for f = (read in nil :eof) until (eq f :eof) collect f))))
++         (rebuilt (rebuild facts))
++         (want (tokens output))
++         (got (tokens rebuilt))
++         (diff (mismatch want got :test #'equalp)))
++    (dolist (f facts) (when (string= (symbol-name (car (second f))) "NODE") (check-node-shape (second f))))
++    (with-open-file (out (merge-pathnames (concatenate 'string name ".facts") *work*)
++                         :direction :output :if-exists :supersede :external-format :latin-1)
++      (write-string facts-text out))
++    (format t "~&~A: ~D sentences, ~D facts, round trip ~:[DIFFERS at token ~D: ~S against ~S~;identical~]~%"
++            name (length sentences) (length facts) (null diff) diff
++            (and diff (subseq want diff (min (length want) (+ diff 8))))
++            (and diff (subseq got (min diff (length got)) (min (length got) (+ diff 8)))))
++    (values (null diff) facts (length sentences))))
++
++;;; Test 2: the invariants, in qprolog
++
++(defparameter *bad*
++  '((bad-word-place ?s ?i) (bad-word-missing ?s ?i) (bad-two-roots ?s ?a ?n1 ?n2) (bad-no-root ?s ?a ?n)
++    (bad-parent ?s ?a ?n ?p) (bad-place-twice ?s ?a ?p ?k) (bad-place-hole ?s ?a ?p ?k)
++    (bad-no-daughter ?s ?a ?p) (bad-span-outside ?s ?a ?p ?n) (bad-span-start ?s ?a ?p) (bad-span-end ?s ?a ?p)
++    (bad-leaf-twice ?s ?a ?i) (bad-leaf-missing ?s ?a ?i) (bad-relation-word ?s ?a ?k ?i)))
++
++(declaim (ftype (function (string) t) load-facts))
++(defun load-facts (name)
++  "Load corpus NAME's facts into qprolog, and report the time."
++  (let ((facts (merge-pathnames (concatenate 'string name ".facts") *work*))
++        (start (get-internal-real-time)))
++    (let ((*standard-output* (make-broadcast-stream))) (qp::load-qp (namestring facts)))
++    (format t "~&~A: facts loaded by qprolog in ~D ms~%"
++            name (round (* 1000 (- (get-internal-real-time) start)) internal-time-units-per-second))))
++
++(declaim (ftype (function (list) boolean) invariants))
++(defun invariants (corpora)
++  "Test 2, on the facts of all CORPORA ((name . base) ...), loaded: true
++when no bad-... has a solution.  qprolog's reset-database would remove its
++library too, so the corpora share the database, each with its numbers."
++  (let ((faults '()))
++    (let ((*standard-output* (make-broadcast-stream))) (qp::load-qp (namestring (path "facts/invariants.lisp"))))
++    (let ((start (get-internal-real-time)))
++      (qp::solve-one '(build-index))
++      (format t "~&Index for the invariants built in ~D ms~%"
++              (round (* 1000 (- (get-internal-real-time) start)) internal-time-units-per-second)))
++    (dolist (goal *bad*)
++      (multiple-value-bind (found solutions) (qp::solve-all goal)
++        (when found
++          (let ((first (first solutions)))
++            (push (list (car first) (length solutions)
++                        (car (find-if (lambda (c) (> (second first) (cdr c))) (reverse corpora)))
++                        first)
++                  faults)))))
++    (format t "~&Invariants, all corpora: ~:[~D FAIL:~%~{  ~S~%~}~;all ~D hold~%~]"
++            (null faults) (if faults (length faults) (length *bad*)) (reverse faults))
++    (null faults)))
++
++(declaim (ftype (function () t) valex-load-time))
++(defun valex-load-time ()
++  "Load VALEX's frames as qprolog facts, (frame \"verb\" \"FRAME\" relfreq count), and report the time
++(after the invariants: the frames join the same database)."
++  (let ((out-path (merge-pathnames "valex.facts" *work*)) (n 0))
++    (with-open-file (in (path "valex/valex-lrec5.lex") :external-format :latin-1)
++      (with-open-file (out out-path :direction :output :if-exists :supersede :external-format :latin-1)
++        (loop for line = (read-line in nil nil)
++              while line
++              do (let ((target (search ":TARGET |" line)))
++                   (when target
++                     (let* ((v0 (+ target 9)) (v1 (position #\| line :start v0))
++                            (sc (search "(VSUBCAT " line)) (f0 (+ sc 9)) (f1 (position #\) line :start f0))
++                            (rf (search ":RELFREQ " line)) (fc (search ":FREQCNT " line)))
++                       (format out "(<- (frame ~S ~S ~A ~A))~%"
++                               (subseq line v0 v1) (subseq line f0 f1)
++                               (string-trim " " (subseq line (+ rf 9) fc))
++                               (string-trim " )" (subseq line (+ fc 9))))
++                       (incf n)))))))
++    (let ((start (get-internal-real-time)))
++      (let ((*standard-output* (make-broadcast-stream))) (qp::load-qp (namestring out-path)))
++      (format t "~&VALEX: ~D frames loaded by qprolog in ~D ms~%"
++              n (round (* 1000 (- (get-internal-real-time) start)) internal-time-units-per-second)))))
++
++;;; Main
++
++(let ((ok t) (corpora '()) (base 0))
++  (flet ((corpus (name output)
++           (incf base 100000)
++           (push (cons name base) corpora)
++           (unless (round-trip name output base) (setf ok nil))
++           (load-facts name)))
++    (corpus "depbank" (run-rasp "scripts/rasp_parse.sh" '("-t0" "-o" "gt" "-n" "5")
++                                (path "prob/greval/DepBank/parc560/test.not-ne.stag.data")))
++    (dolist (name '("codex-correct.txt" "constructed-correct.txt" "known-bad.txt"
++                    "gap-correct.txt" "gap-bad.txt"))
++      (corpus name (run-rasp "scripts/rasp.sh" '("-p" "-o gt -n 5") (sentences-file name))))
++    (corpus "difficult" (run-rasp "scripts/rasp.sh" '("-p" "-o gt -n 5") (path "facts/difficult.txt"))))
++  (unless (invariants (reverse corpora)) (setf ok nil))
++  (valex-load-time)
++  (finish-output)
++  (sb-ext:exit :code (if ok 0 1)))
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/facts/difficult.txt /home/claude/sbcl-rasp/facts/difficult.txt
+--- a/facts/difficult.txt
++++ b/facts/difficult.txt
+@@ -0,0 +1,10 @@
++He said "yes" and she said 'no'.
++The pipe | is a character, and so is the backslash \ in a path.
++The results (see Table 3) were clear; the effect, however, was small.
++I don't know why they won't come, but it's fine.
++The company sold 1,250,000 shares for $3.50 each in 2026.
++Plato wrote “τὸ λογίζεσθαί τε καὶ ἀριθμεῖν” in the Republic.
++These tools helps me write.
++The tools were tested by the researchers.
++What did you read it?
++Is it e.g. a good test?
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/facts/invariants.lisp /home/claude/sbcl-rasp/facts/invariants.lisp
+--- a/facts/invariants.lisp
++++ b/facts/invariants.lisp
+@@ -0,0 +1,76 @@
++;;;; invariants.lisp -- what must hold of the facts rasp-facts.lisp writes.
++;;;;
++;;;; qprolog clauses.  Each predicate bad-... describes a fault; on correct
++;;;; facts none has a solution.  facts/check-facts.lisp loads the facts of
++;;;; each test corpus with these, asks (build-index) once, then each bad-...
++;;;; (make check).
++;;;;
++;;;; qprolog indexes only a predicate's first argument, here the sentence:
++;;;; comparing the nodes of a sentence's five analyses with one another goes
++;;;; through all of them, quadratic (DepBank took over ten minutes).  So
++;;;; (build-index) asserts facts keyed by one integer that names the
++;;;; sentence, the analysis and the parent or the word, and the checks
++;;;; follow those keys.
++
++(declare-dynamic '(/ atom 6))     ; a corpus may have no atoms: then the calls fail
++(declare-dynamic '(/ kid 5))      ; (kid PARENT-KEY K NODE FROM TO): a daughter
++(declare-dynamic '(/ nodekey 1))  ; (nodekey NODE-KEY): a node exists
++(declare-dynamic '(/ rt 2))       ; (rt ANALYSIS-KEY NODE): a root
++(declare-dynamic '(/ lf 4))       ; (lf WORD-KEY NODE LEMMA TAG): a leaf
++
++;;; Keys: an analysis S A is S * 10 + A (RASP gives at most five); a node
++;;; or a word N in it, (S * 10 + A) * 100000 + N.
++(<- (akey ?s ?a ?k) (is ?k (+ (* ?s 10) ?a)))
++(<- (nkey ?s ?a ?n ?k) (is ?k (+ (* (+ (* ?s 10) ?a) 100000) ?n)))
++
++;;; The daughters of a node: (daughter S A PARENT K NODE FROM TO); an atom,
++;;; without a word, covers -1 to -1.
++(<- (daughter ?s ?a ?p ?k ?n ?f ?t) (node ?s ?a ?n _ ?p ?k ?f ?t))
++(<- (daughter ?s ?a ?p ?k ?n ?i ?t) (leaf ?s ?a ?n ?p ?k ?i _ _) (is ?t (+ ?i 1)))
++(<- (daughter ?s ?a ?p ?k ?n -1 -1) (atom ?s ?a ?n ?p ?k _))
++
++(<- (build-index)
++    (forall (daughter ?s ?a ?p ?k ?n ?f ?t) (:and (nkey ?s ?a ?p ?key) (assertz (kid ?key ?k ?n ?f ?t))))
++    (forall (node ?s ?a ?n _ _ _ _ _) (:and (nkey ?s ?a ?n ?key) (assertz (nodekey ?key))))
++    (forall (node ?s ?a ?n _ 0 _ _ _) (:and (akey ?s ?a ?key) (assertz (rt ?key ?n))))
++    (forall (leaf ?s ?a ?n _ _ ?i ?l ?g) (:and (nkey ?s ?a ?i ?key) (assertz (lf ?key ?n ?l ?g)))))
++
++(<- (analysis ?s ?a) (node ?s ?a _ _ 0 _ _ _))
++
++;;; A word's place is 0 to WORDS - 1, and every place has a word.
++(<- (bad-word-place ?s ?i) (word ?s ?i _) (sentence ?s ?n _) (:or (< ?i 0) (>= ?i ?n)))
++(<- (bad-word-missing ?s ?i) (sentence ?s ?n _) (is ?m (- ?n 1)) (between 0 ?m ?i) (\\+ (word ?s ?i _)))
++
++;;; Each analysis has exactly one root (parent 0), and every node is in an
++;;; analysis that has one.
++(<- (bad-two-roots ?s ?a ?n1 ?n2) (rt ?key ?n1) (rt ?key ?n2) (< ?n1 ?n2)
++    (is ?a (mod ?key 10)) (is ?s (// ?key 10)))
++(<- (bad-no-root ?s ?a ?n) (node ?s ?a ?n _ _ _ _ _) (akey ?s ?a ?key) (\\+ (rt ?key _)))
++
++;;; Every parent but the root's is a node of the same analysis.
++(<- (bad-parent ?s ?a ?n ?p) (daughter ?s ?a ?p _ ?n _ _) (/= ?p 0) (nkey ?s ?a ?p ?key) (\\+ (nodekey ?key)))
++
++;;; The places of a node's daughters are 1, 2, ... without holes or repeats.
++(<- (bad-place-twice ?s ?a ?p ?k) (node ?s ?a ?p _ _ _ _ _) (nkey ?s ?a ?p ?key)
++    (kid ?key ?k ?n1 _ _) (kid ?key ?k ?n2 _ _) (< ?n1 ?n2))
++(<- (bad-place-hole ?s ?a ?p ?k) (node ?s ?a ?p _ _ _ _ _) (nkey ?s ?a ?p ?key)
++    (kid ?key ?k _ _ _) (> ?k 1) (is ?j (- ?k 1)) (\\+ (kid ?key ?j _ _ _)))
++(<- (bad-no-daughter ?s ?a ?p) (node ?s ?a ?p _ _ _ _ _) (nkey ?s ?a ?p ?key) (\\+ (kid ?key 1 _ _ _)))
++
++;;; A node covers exactly its daughters' words: none outside, and its ends
++;;; are a daughter's ends (atoms, without words, are left out).
++(<- (bad-span-outside ?s ?a ?p ?n) (node ?s ?a ?p _ _ _ ?f ?t) (nkey ?s ?a ?p ?key)
++    (kid ?key _ ?n ?df ?dt) (>= ?df 0) (:or (< ?df ?f) (> ?dt ?t)))
++(<- (bad-span-start ?s ?a ?p) (node ?s ?a ?p _ _ _ ?f ?t) (> ?t ?f) (nkey ?s ?a ?p ?key)
++    (\\+ (kid ?key _ _ ?f _)))
++(<- (bad-span-end ?s ?a ?p) (node ?s ?a ?p _ _ _ ?f ?t) (> ?t ?f) (nkey ?s ?a ?p ?key)
++    (\\+ (kid ?key _ _ _ ?t)))
++
++;;; In each analysis, each word is under exactly one leaf.
++(<- (bad-leaf-twice ?s ?a ?i) (leaf ?s ?a ?n1 _ _ ?i _ _) (nkey ?s ?a ?i ?key)
++    (lf ?key ?n2 _ _) (< ?n1 ?n2))
++(<- (bad-leaf-missing ?s ?a ?i) (analysis ?s ?a) (word ?s ?i _) (nkey ?s ?a ?i ?key) (\\+ (lf ?key _ _ _)))
++
++;;; A word in a relation is a leaf of the same analysis, with the same lemma and tag.
++(<- (bad-relation-word ?s ?a ?k ?i) (gr ?s ?a ?k _ ?args) (member (w ?i ?l ?g) ?args)
++    (nkey ?s ?a ?i ?key) (\\+ (lf ?key _ ?l ?g)))
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/facts/rasp-facts.lisp /home/claude/sbcl-rasp/facts/rasp-facts.lisp
+--- a/facts/rasp-facts.lisp
++++ b/facts/rasp-facts.lisp
+@@ -0,0 +1,204 @@
++;;;; rasp-facts.lisp -- RASP's analyses as facts for qprolog.
++;;;;
++;;;; RASP (scripts/rasp.sh -p "-o gt -n K") writes, for each sentence, a
++;;;; line with its words, the number of complete analyses (0: rejected) and
++;;;; their scores, then, for each analysis, its tree ("tree-rasp: N") and
++;;;; its grammatical relations ("gr-list: N").  This turns that output into
++;;;; facts that qprolog (../qprolog) loads, so that Prolog rules can reason
++;;;; about the analyses (the gap grammar):
++;;;;
++;;;;   (<- (sentence S WORDS PARSES))        S: the sentence, from 1
++;;;;   (<- (word S I "form"))                I: the word's place, from 0
++;;;;   (<- (score S A -7.755))               A: the analysis, from 1
++;;;;   (<- (node S A N "rule" P K FROM TO))  a node of the tree: N its number,
++;;;;                                         P its parent (0 at the root), K
++;;;;                                         its place among P's daughters,
++;;;;                                         FROM-TO the words it covers
++;;;;   (<- (leaf S A N P K I "lemma" "TAG")) a word in the tree: RASP's
++;;;;                                         lemma:I_TAG ("tool+s:1_NN2")
++;;;;   (<- (atom S A N P K "text"))          a leaf that is not lemma:I_TAG
++;;;;   (<- (gr S A K "relation" ARGS))       a relation, K its place in the
++;;;;                                         list; ARGS a list of (w I "lemma"
++;;;;                                         "TAG") and (lit "text")
++;;;;
++;;;; Text is kept in strings (forms, lemmas, tags, rule and relation names),
++;;;; so nothing is lost or changed; numbers come first, where qprolog indexes.
++;;;; Tags and lemmas belong to the leaves, not to the words: with several
++;;;; tags a word (rasp.sh's default), two analyses may read it differently.
++;;;;
++;;;;   sbcl --script facts/rasp-facts.lisp < rasp-output > facts.lisp
++;;;;
++;;;; facts/check-facts.lisp tests it (make check).
++
++(defpackage #:rasp-facts
++  (:use #:common-lisp)
++  (:export #:read-rasp-output #:write-facts #:leaf-parts))
++(in-package #:rasp-facts)
++
++(declaim (optimize (safety 3) (debug 2) (speed 0)))
++
++;;; Reading RASP's output
++
++(defpackage #:rasp-facts-atoms (:use))   ; where RASP's atoms are read
++
++(defun rasp-readtable ()
++  (let ((rt (copy-readtable nil)))
++    (setf (readtable-case rt) :preserve)
++    rt))
++
++(declaim (ftype (function (t) string) atom-text))
++(defun atom-text (x)
++  "The text of an atom of RASP's output: a symbol's name, a number as written."
++  (etypecase x
++    (symbol (symbol-name x))
++    (number (let ((*read-default-float-format* 'single-float)) (princ-to-string x)))
++    (string x)))
++
++(declaim (ftype (function (string) list) read-rasp-output))
++(defun read-rasp-output (text)
++  "The sentences of TEXT, RASP's output: each a list
++(words parses scores analyses), WORDS a list of strings, SCORES a list of
++numbers, ANALYSES a list of (tree grs) in order, TREE a Lisp tree of atoms."
++  (let ((*readtable* (rasp-readtable))
++        (*package* (find-package '#:rasp-facts-atoms))
++        (*read-eval* nil)
++        (*read-default-float-format* 'single-float)
++        (sentences '()) (current nil) (mode nil) (n (length text)) (i 0))
++    (labels ((skip-blanks ()
++               (loop while (and (< i n) (member (char text i) '(#\Space #\Tab #\Newline #\Return)))
++                     do (incf i)))
++             (line-end (from) (or (position #\Newline text :start from) n))
++             (read-at ()
++               (multiple-value-bind (datum end) (read-from-string text t nil :start i)
++                 (setf i end)
++                 datum))
++             (finish ()
++               (when current
++                 (setf (fourth current) (nreverse (mapcar (lambda (a) (list (first a) (reverse (second a))))
++                                                          (fourth current))))
++                 (push current sentences)
++                 (setf current nil))))
++      (loop
++        (skip-blanks)
++        (when (>= i n) (return))
++        (let ((le (line-end i)))
++          (cond
++            ;; tree-rasp: K, then the tree
++            ((and (<= (+ i 10) n) (string= "tree-rasp:" text :start2 i :end2 (+ i 10)))
++             (setf i (+ i 10))
++             (read-at)
++             (skip-blanks)
++             (push (list (read-at) '()) (fourth current))
++             (setf mode :tree))
++            ;; gr-list: K, then the relations, one a line
++            ((and (<= (+ i 8) n) (string= "gr-list:" text :start2 i :end2 (+ i 8)))
++             (setf i (+ i 8))
++             (read-at)
++             (setf mode :grs))
++            ;; (words) N ; (scores): a new sentence
++            ((and (char= (char text i) #\()
++                  (let ((semi (search " ; " text :start2 i :end2 le)))
++                    (and semi
++                         (let ((close (position #\) text :end semi :from-end t)))
++                           (and close
++                                (every (lambda (c) (or (digit-char-p c) (char= c #\Space)))
++                                       (subseq text (1+ close) semi)))))))
++             (finish)
++             (let* ((semi (search " ; " text :start2 i :end2 le))
++                    (close (position #\) text :end semi :from-end t))
++                    (words (read-from-string text t nil :start i :end (1+ close)))
++                    (parses (parse-integer text :start (1+ close) :end semi))
++                    (scores (read-from-string text t nil :start (+ semi 3) :end le)))
++               (setf current (list (mapcar #'atom-text words) parses scores '())
++                     i le mode nil)))
++            ;; a relation
++            ((and (eq mode :grs) (char= (char text i) #\())
++             (let ((gr (read-at)))
++               (push gr (second (first (fourth current))))))
++            (t (error "rasp-facts: unexpected text at ~D: ~S" i (subseq text i (min n (+ i 60))))))))
++      (finish))
++    (nreverse sentences)))
++
++;;; Leaves: lemma:I_TAG
++
++(declaim (ftype (function (string) (or null list)) leaf-parts))
++(defun leaf-parts (name)
++  "(i lemma tag) of RASP's leaf NAME, lemma:I_TAG, or NIL."
++  (let* ((us (position #\_ name :from-end t))
++         (colon (and us (position #\: name :end us :from-end t))))
++    (when (and colon (> us (1+ colon))
++               (every #'digit-char-p (subseq name (1+ colon) us)))
++      (list (parse-integer name :start (1+ colon) :end us)
++            (subseq name 0 colon)
++            (subseq name (1+ us))))))
++
++;;; Writing the facts
++
++(declaim (ftype (function (t stream) t) write-fact))
++(defun write-fact (fact out)
++  (let ((*print-case* :downcase) (*print-pretty* nil) (*print-readably* nil)
++        (*package* (find-package '#:rasp-facts)))
++    (format out "(<- ~S)~%" fact)))
++
++(declaim (ftype (function (t) list) leaf-range))
++(defun leaf-range (tree)
++  "(from . to) of the word places under TREE, or NIL."
++  (if (consp tree)
++      (let ((from nil) (to nil))
++        (dolist (d (cdr tree))
++          (let ((r (leaf-range d)))
++            (when r
++              (setf from (if from (min from (car r)) (car r))
++                    to (if to (max to (cdr r)) (cdr r))))))
++        (and from (cons from to)))
++      (let ((p (leaf-parts (atom-text tree))))
++        (and p (cons (first p) (1+ (first p)))))))
++
++(declaim (ftype (function (fixnum list stream) t) write-facts))
++(defun write-facts (s sentence out)
++  "The facts of SENTENCE, number S, on OUT."
++  (destructuring-bind (words parses scores analyses) sentence
++    (write-fact `(sentence ,s ,(length words) ,parses) out)
++    (loop for w in words for i from 0 do (write-fact `(word ,s ,i ,w) out))
++    (loop for score in scores for a from 1 do (write-fact `(score ,s ,a ,score) out))
++    (loop for (tree grs) in analyses
++          for a from 1
++          do (let ((counter 0))
++               (labels ((walk (x parent k)
++                          (let ((id (incf counter)))
++                            (if (consp x)
++                                (let ((r (or (leaf-range x) (cons 0 0))))
++                                  (write-fact `(node ,s ,a ,id ,(atom-text (car x)) ,parent ,k ,(car r) ,(cdr r)) out)
++                                  (loop for d in (cdr x) for j from 1 do (walk d id j)))
++                                (let* ((text (atom-text x)) (p (leaf-parts text)))
++                                  (if p
++                                      (write-fact `(leaf ,s ,a ,id ,parent ,k ,(first p) ,(second p) ,(third p)) out)
++                                      (write-fact `(atom ,s ,a ,id ,parent ,k ,text) out)))))))
++                 (walk tree 0 1)))
++             (loop for gr in grs
++                   for k from 1
++                   do (write-fact
++                       `(gr ,s ,a ,k ,(atom-text (car gr))
++                            ,(mapcar (lambda (x)
++                                       (let* ((text (atom-text x)) (p (leaf-parts text)))
++                                         (if p (list 'w (first p) (second p) (third p)) (list 'lit text))))
++                                     (cdr gr)))
++                       out)))))
++
++;;; Run as a script: RASP's output on standard input, the facts on standard
++;;; output.  A program that loads this file as a library sets
++;;; cl-user::*rasp-facts-library* first (facts/check-facts.lisp).
++
++(defvar cl-user::*rasp-facts-library* nil)
++
++(unless cl-user::*rasp-facts-library*
++  (let* ((in (sb-sys:make-fd-stream 0 :input t :external-format :latin-1 :buffering :full))
++         (out (sb-sys:make-fd-stream 1 :output t :external-format :latin-1 :buffering :full))
++         (text (with-output-to-string (s)
++                 (loop for line = (read-line in nil nil) while line do (write-line line s)))))
++    (format out ";;; RASP's analyses as qprolog facts (rasp/facts/rasp-facts.lisp)~%")
++    (loop for sentence in (read-rasp-output text)
++          for s from 1
++          do (write-facts s sentence out))
++    (finish-output out)
++    (sb-ext:exit :code 0)))
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/gde/build-sbcl.lisp /home/claude/sbcl-rasp/gde/build-sbcl.lisp
 --- a/gde/build-sbcl.lisp	1969-12-31 21:00:00.000000000 -0300
 +++ b/gde/build-sbcl.lisp	2026-10-13 08:39:41.000000000 -0300
@@ -445,6 +1028,169 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +              (setq *accepted-vertex-analyses* nil))))))
 +
 +;;; End of file
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/prob/patch3-c2s-frames.lsp /home/claude/sbcl-rasp/prob/patch3-c2s-frames.lsp
+--- a/prob/patch3-c2s-frames.lsp
++++ b/prob/patch3-c2s-frames.lsp
+@@ -0,0 +1,159 @@
++;;; patch3-c2s-frames.lsp -- a verb takes only the frames VALEX gives it.
++;;;
++;;; RASP's grammar names the frames a verb can take (VSUBCAT: NONE, NP,
++;;; NP_PP, ...), with a rule for each (V1/v, V1/v_np, V1/v_np_pp, ...), but
++;;; its tags say nothing about which verb takes which: any verb takes any
++;;; frame, so "She repaired." and "You did read it something." parse.  Its
++;;; own frame dictionary (prob/data/A1-short, 473 verbs, used with the -s
++;;; option) only ranks the analyses.
++;;;
++;;; This patch reads VALEX's lexicon 5 (valex/valex-lrec5.lex: 6,397 verbs,
++;;; made by valex/convert-valex.lisp) and gives a large penalty to an
++;;; analysis in which a verb VALEX knows takes a frame whose relative
++;;; frequency for that verb is below +c2s-frame-threshold+ (the frame's
++;;; records summed, as read-subcat-scores does).  At each point of the parse
++;;; forest RASP keeps its best alternative, so one without the penalty wins
++;;; when there is one; when every complete analysis has it, the sentence is
++;;; rejected, and RASP reports its partial analysis (0 parses), as
++;;; patch2-c2s.lsp does.  A verb VALEX does not know is left alone.
++;;;
++;;; The rule names and their frames are vsubcat.lsp's (+rule-name-vsubcats+).
++;;; A past participle (VVN) may be passive ("was repaired": V1/v is then the
++;;; frame NP) or active ("has repaired the car"): either frame will do.
++
++(in-package #+(or cltl2 x3j13 ansi-cl) common-lisp-user #-(or cltl2 x3j13 ansi-cl) 'user)
++
++;;; Both can be set for one run, to measure them: RASP_FRAME_THRESHOLD=0.05,
++;;; RASP_FRAME_ATTESTED=1 (tests/gaps.lisp, tests/check.lisp).
++(defparameter +c2s-frame-threshold+
++  (let ((env #+sbcl (sb-ext:posix-getenv "RASP_FRAME_THRESHOLD") #-sbcl nil))
++    (or (and env (let ((*read-eval* nil)) (ignore-errors (read-from-string env)))) 0.01))
++  "A frame below this relative frequency, for a verb VALEX knows, is refused.")
++(defparameter +c2s-frame-attested-only+
++  (let ((env #+sbcl (sb-ext:posix-getenv "RASP_FRAME_ATTESTED") #-sbcl nil))
++    (and env (string= env "1")))
++  "When true, only the frames VALEX saw in its corpus (FREQCNT > 0) count;
++the ones its smoothing added are left out.")
++(defparameter +c2s-frame-mode+
++  (let ((env #+sbcl (sb-ext:posix-getenv "RASP_FRAME_MODE") #-sbcl nil))
++    (cond ((null env) :off)
++          ((string= env "all") :all)
++          ((string= env "no-complement") :no-complement)
++          ((string= env "participle") :participle)
++          (t :off)))
++  "What is refused (RASP_FRAME_MODE):
++  off (the default)  nothing: RASP as without this patch;
++  participle         only a clause whose verb is a bare past participle;
++  no-complement      that, and a verb without a complement (the rule V1/v,
++                     frame NONE) when VALEX never saw it without one;
++  all                that, and any frame below the threshold.
++None is on by default: measured on DepBank and tests/gaps.lisp (CHANGES.md,
++item 15), all and no-complement reject more correct sentences than wrong
++ones.  A verb without its object is right when a fronted phrase is its
++object (\"Whom did the committee examine?\"), and RASP has no gaps.")
++(defparameter +c2s-frame-penalty+ 1.0e6
++  "Subtracted from the score (a log10 probability) of an analysis that uses
++a refused frame.")
++
++(defvar *c2s-frames* (make-hash-table :test #'equal)
++  "verb (a string) -> ((frame relative-frequency . attested-relative-frequency) ...):
++the frame a symbol; the first sum over all its records, the second over
++the ones VALEX saw in its corpus (FREQCNT > 0).")
++
++(defun c2s-read-frames (file)
++  (with-open-file (in file :direction :input :external-format :latin-1)
++    (let ((*package* (find-package "COMMON-LISP-USER")) (*read-eval* nil))
++      (loop for form = (read in nil :eof)
++            until (eq form :eof)
++            when (consp form)
++              do (dolist (p form)
++                   (when (epattern-p p)
++                     (let* ((verb (string (epattern-target p)))
++                            (frame (cadr (epattern-subcat p)))
++                            (f (epattern-relfreq p))
++                            (seen (if (and (integerp (epattern-freqcnt p)) (> (epattern-freqcnt p) 0)) f 0))
++                            (frames (gethash verb *c2s-frames*))
++                            (already (assoc frame frames)))
++                       (if already
++                           (progn (incf (cadr already) f) (incf (cddr already) seen))
++                           (setf (gethash verb *c2s-frames*)
++                                 (cons (list* frame f seen) frames))))))))))
++
++(unless (member +c2s-frame-mode+ '(:off :participle))
++  (c2s-read-frames
++   (merge-pathnames "../valex/valex-lrec5.lex"
++                    (make-pathname :name nil :type nil :defaults *load-truename*))))
++
++(defun c2s-frame-allowed-p (frames frame)
++  (let ((f (assoc frame frames)))
++    (and f (>= (if +c2s-frame-attested-only+ (cddr f) (cadr f)) +c2s-frame-threshold+))))
++
++(defun c2s-frame-refused-p (tree rname)
++  "Does TREE, built by the rule RNAME, have a verb VALEX knows in a frame it refuses?"
++  (when (and (consp (cdr tree))
++             (atom (cadr (car (last (cdr tree)))))           ; a word: the verb
++             (lr1-parse-unpack-v0-cat-p (node-category (car (car (last (cdr tree)))))))
++    (let* ((word (string (cadr (car (last (cdr tree))))))
++           (stem (lr1-parse-unpack-stem word))
++           (frames (gethash stem *c2s-frames*))
++           (entry (and frames (assoc rname +rule-name-vsubcats+ :test #'equal))))
++      (when (and entry
++                 (or (eq +c2s-frame-mode+ :all)
++                     (and (equal rname "V1/v")
++                          ;; no complement, never seen so: refused
++                          (let ((f (assoc 'none frames))) (or (null f) (<= (cddr f) 0))))))
++        (let* ((tag (subseq word (1+ (position #\_ word :from-end t))))
++               (active (cadr entry))
++               (passive (cddr entry)))
++          (not (or (and (eq +c2s-frame-mode+ :all) (c2s-frame-allowed-p frames active))
++                   (and passive (string= tag "VVN") (c2s-frame-allowed-p frames passive)))))))))
++
++;;; A past participle as the verb of a clause, with no "be" or "have" above
++;;; it: "The committee examined." read as "examine+ed:VVN".  RASP's grammar
++;;; allows it (VVN is finite there), so a frame the past tense lacks came
++;;; back as a passive.  An S/np_vp whose verb phrase (its last daughter,
++;;; first in RASP's list) is a V1/v... rule over a VVN word is refused; the
++;;; past tense (VVD) of the same word is checked as any verb.
++
++(defun c2s-lexical-head (subtree)
++  "The word of SUBTREE's first daughter when it is a word, as a string."
++  (and (consp subtree) (consp (cdr subtree))
++       (let ((d (car (last (cdr subtree)))))
++         (and (consp d) (consp (cdr d)) (atom (cadr d)) (cadr d) (string (cadr d))))))
++
++(defun c2s-participle-clause-p (tree rname)
++  (and (equal rname "S/np_vp")
++       (consp (cdr tree))
++       (let* ((vp (cadr tree))
++              (vp-node (and (consp vp) (car vp)))
++              (vp-rule (and (consp vp-node) (consp (cdr vp-node)) (consp (cddr vp-node))
++                            (nth 3 vp-node)))
++              (head (c2s-lexical-head vp)))
++         (and (stringp vp-rule) (> (length vp-rule) 3) (string= "V1/v" vp-rule :end2 4)
++              (or (= (length vp-rule) 4) (char= (char vp-rule 4) #\_))
++              head
++              (let ((us (position #\_ head :from-end t)))
++                (and us (string= (subseq head (1+ us)) "VVN")))))))
++
++(unless (eq +c2s-frame-mode+ :off)
++(let ((original-score (symbol-function 'lr1-parse-unpack-score))
++      (original-parse-2 (symbol-function 'lr1-parse-2)))
++  (declare (type function original-score original-parse-2))
++  (setf (symbol-function 'lr1-parse-unpack-score)
++        (lambda (tree rname)
++          (let ((score (funcall original-score tree rname)))
++            (if (and rname (or (and (not (eq +c2s-frame-mode+ :participle)) (c2s-frame-refused-p tree rname))
++                               (c2s-participle-clause-p tree rname)))
++                (- score +c2s-frame-penalty+)
++                score))))
++  (setf (symbol-function 'lr1-parse-2)
++        (lambda ()
++          (multiple-value-bind (trees weights) (funcall original-parse-2)
++            (if (and *accepted-vertex-analyses* weights
++                     (every (lambda (w) (< w (- (/ +c2s-frame-penalty+ 2)))) weights))
++                ;; every complete analysis uses a refused frame: rejected
++                (progn (setq *accepted-vertex-analyses* nil)
++                       (funcall original-parse-2))
++                (values trees weights)))))))
++
++;;; End of file
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/scripts/rasp.sh /home/claude/sbcl-rasp/scripts/rasp.sh
 --- a/scripts/rasp.sh	2020-12-15 16:02:18.000000000 -0300
 +++ b/scripts/rasp.sh	2026-10-13 10:28:44.000000000 -0300
@@ -483,8 +1229,8 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
    m $RASP/tag/auxiliary_files/tags.map \
    $tagout} |
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/scripts/rasp_parse.sh /home/claude/sbcl-rasp/scripts/rasp_parse.sh
---- a/scripts/rasp_parse.sh	2020-12-15 16:02:18.000000000 -0300
-+++ b/scripts/rasp_parse.sh	2026-10-13 11:24:41.000000000 -0300
+--- a/scripts/rasp_parse.sh
++++ b/scripts/rasp_parse.sh
 @@ -29,7 +29,7 @@
  # ./rasp_parse.sh < ../prob/greval/parc700/test.not-ne.stag.data | more 
  #
@@ -529,7 +1275,21 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
  
  fsh="/tmp/`whoami`-`basename $0`-sh$$"
  
-@@ -201,17 +216,17 @@
+@@ -155,9 +170,12 @@
+ 
+ ;;; Disable rules which deal with elliptical dialogue-like text as
+ ;;; they tend to overapply elsewhere
++;;; c2s: V1/do_gap-r is enabled: without it the main verb "do" cannot lose its
++;;; object ("what to do", "What did you do?", "something we would do"); on
++;;; DepBank it only adds parses (tests/parc560-changed.txt)
+ 
+ (defparameter +disabled-rules+
+-    '(|V1/do_gap-r| |V1/have_gap-r| |V1/be_gap-r| |V1/mod_gap-r|
++    '(|V1/have_gap-r| |V1/be_gap-r| |V1/mod_gap-r|
+       |P1/prt-of| |P1/prt-r|
+       ))
+ 
+@@ -201,17 +219,17 @@
  ;;; Partially disable generational GC (it's not particularly useful since storage is
  ;;; allocated and becomes garbage in waves), and raise global GC threshold
  
@@ -551,7 +1311,7 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
  
  
  ;;; Ensure graceful recovery from interrupt (^C) and quits due to piping through
-@@ -235,6 +250,16 @@
+@@ -235,6 +253,16 @@
           (finish-output *error-output*)
           (ccl:quit 1))))
  
@@ -568,7 +1328,7 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
  
  ;;; Patches (if any, loaded in lexicographical order) and initialisation
  
-@@ -242,7 +267,7 @@
+@@ -242,7 +270,7 @@
     (sort
        (directory
           (merge-pathnames
@@ -577,7 +1337,7 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
              (parse-namestring "$RASP/prob/")))
        #'string< :key #'namestring))
           
-@@ -250,7 +275,14 @@
+@@ -250,7 +278,14 @@
  ;;; Standard input (and output) should be
  ;;; "faithful", passing bytes through without interpretation - because we don't
  ;;; know the encoding of the input stream. This should work fine with the CCL
@@ -593,7 +1353,7 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
  
  
  (progn $initforms)
-@@ -264,6 +296,7 @@
+@@ -264,6 +299,7 @@
  ${gde} -e "(progn
  (load \"$fsh\" :verbose nil)
  (lr1-parse-analysis-trees *standard-input* *standard-output* \"$logfile\")
@@ -602,9 +1362,18 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
  
  parse_status=$?
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/sentence/sentence.flex /home/claude/sbcl-rasp/sentence/sentence.flex
---- a/sentence/sentence.flex	2020-12-15 16:02:18.000000000 -0300
-+++ b/sentence/sentence.flex	2026-10-13 10:30:10.000000000 -0300
-@@ -104,7 +104,10 @@
+--- a/sentence/sentence.flex
++++ b/sentence/sentence.flex
+@@ -54,7 +54,7 @@
+ int xml_mode = 0;
+ int hard_wrap = 0;
+ 
+-int tok();
++void tok(); /* c2s: void, it returns nothing (-Wreturn-type) */
+ %}
+ 
+ %option noyywrap
+@@ -104,10 +104,16 @@
  
  {num}({endmarker}|"."){trail_end}*{ambiquote}?{trail_end}*       {tok(); BEGIN(end_sent_num);}
  {num}({endmarker}|"."){trail_end}*{ambiquote}?{trail_end}*{bl}+  {tok(); BEGIN(end_sent);}
@@ -615,7 +1384,23 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +({endmarker}|"."){trail_end}*{ambiquote}?{trail_end}*  {tok(); BEGIN(end_sent_num);}
  <end_sent_num>({lead}|\'|{ambiquote})*/({upper})  {BEGIN(new_sent); tok();}
  <end_sent>({lead}|\'|{ambiquote})*/({upper}|{num})  {BEGIN(new_sent); tok();}
- <end_sent,end_sent_num>.|"\n" {unput(yytext[0]); BEGIN(new_tok);}
+-<end_sent,end_sent_num>.|"\n" {unput(yytext[0]); BEGIN(new_tok);}
++<end_sent>.|"\n" {unput(yytext[0]); BEGIN(new_tok);}
++  /* c2s: after a "." with no blank and no capital, the word goes on (circumscription.pdf),
++     so its next part is not an abbreviation: "pdf." in "circumscription.pdf. We" ends a sentence */
++<end_sent_num>.|"\n" {unput(yytext[0]); BEGIN(INITIAL);}
+  
+  /*  Remaining issues:  double question mark (??)  */
+ 
+@@ -124,7 +130,7 @@
+ 
+ %%
+ 
+-int tok()
++void tok()
+ {
+  if (YYSTATE==new_sent) {printf("^ "); BEGIN(new_tok); empty = 0;}
+  ECHO;
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tag/Makefile /home/claude/sbcl-rasp/tag/Makefile
 --- a/tag/Makefile	2020-12-15 16:02:18.000000000 -0300
 +++ b/tag/Makefile	2026-10-14 00:29:15.976649166 -0300
@@ -697,9 +1482,9 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +	       "use the text dictionary (rasp.sh does)";
 +}
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/check.lisp /home/claude/sbcl-rasp/tests/check.lisp
---- a/tests/check.lisp	1969-12-31 21:00:00.000000000 -0300
-+++ b/tests/check.lisp	2026-10-14 00:32:55.840795477 -0300
-@@ -0,0 +1,203 @@
+--- a/tests/check.lisp
++++ b/tests/check.lisp
+@@ -0,0 +1,241 @@
 +;;;; check.lisp -- the regression check of sbcl-rasp.
 +;;;;
 +;;;; Run from the top directory, after make:   sbcl --script tests/check.lisp
@@ -711,7 +1496,9 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +;;;;     those listed in known-bad-open.txt, which are known open problems;
 +;;;;  3. the parser alone, on the 560 DepBank sentences, must give exactly the
 +;;;;     analyses stored in parc560-not-ne-ccl-t0.out (made by the original
-+;;;;     RASP 3.3a), apart from how each Lisp escapes symbol names.
++;;;;     RASP 3.3a), apart from how each Lisp escapes symbol names, except for
++;;;;     the sentences listed in parc560-changed.txt, changed on purpose by a
++;;;;     grammar change: those must give the analyses in parc560-c2s.out.
 +;;;;
 +;;;; The exit code is 0 when all pass, 1 otherwise.
 +
@@ -865,6 +1652,25 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +        (with-input-from-string (s (canonical (subseq text 0 end)))
 +          (loop for line = (read-line s nil nil) while line collect line))))))
 +
++;;; The output as sentences: each starts at its line "(words) N ; (scores)".
++
++(declaim (ftype (function (list) list) sentence-blocks))
++(defun sentence-blocks (lines)
++  (let ((blocks '()) (current '()))
++    (dolist (line lines)
++      (when (and (parse-count line) current)
++        (push (nreverse current) blocks)
++        (setf current '()))
++      (push line current))
++    (when current (push (nreverse current) blocks))
++    (nreverse blocks)))
++
++(declaim (ftype (function () list) changed-sentences))
++(defun changed-sentences ()
++  "The numbers (from 1) of the DepBank sentences listed in parc560-changed.txt."
++  (mapcar (lambda (id) (parse-integer id :junk-allowed t))
++          (read-ids "parc560-changed.txt")))
++
 +(declaim (ftype (function () boolean) depbank-identical-p))
 +(defun depbank-identical-p ()
 +  (let ((output (path "bin/depbank-check.out")))
@@ -873,14 +1679,31 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +                        :input (path "prob/greval/DepBank/parc560/test.not-ne.stag.data")
 +                        :output output :if-output-exists :supersede
 +                        :error nil :environment (environment))
-+    (let* ((expected (file-lines (path "tests/parc560-not-ne-ccl-t0.out")))
-+           (got (file-lines output))
-+           (differing (loop for a in expected for b in got
-+                            for k from 1
-+                            unless (string= a b) collect k)))
-+      (format t "DepBank, parser only: ~D vs ~D lines, ~D differing~@[ (first: line ~D)~]~%"
-+              (length expected) (length got) (length differing) (first differing))
-+      (and (null differing) (= (length expected) (length got))))))
++    (let* ((expected (sentence-blocks (file-lines (path "tests/parc560-not-ne-ccl-t0.out"))))
++           (changed (changed-sentences))
++           (recorded (let ((file (path "tests/parc560-c2s.out")))
++                       (and (probe-file file) (sentence-blocks (file-lines file)))))
++           (got (sentence-blocks (file-lines output)))
++           (differing '()))
++      (unless (= (length changed) (length recorded))
++        (format t "DepBank: parc560-changed.txt lists ~D sentences, parc560-c2s.out has ~D~%"
++                (length changed) (length recorded)))
++      (loop for want in expected
++            for have in got
++            for k from 1
++            for position = (position k changed)
++            for target = (if position (nth position recorded) want)
++            unless (equal target have) do (push k differing))
++      (setf differing (nreverse differing))
++      (format t "DepBank, parser only: ~D sentences, ~D as in RASP 3.3a, ~D changed as recorded~@[, ~D DIFFERING: ~{~D~^ ~}~]~%"
++              (length got)
++              (count-if (lambda (k) (not (or (member k changed) (member k differing))))
++                        (loop for k from 1 to (length got) collect k))
++              (count-if (lambda (k) (not (member k differing))) changed)
++              (and differing (length differing)) differing)
++      (and (null differing)
++           (= (length expected) (length got))
++           (= (length changed) (length recorded))))))
 +
 +;;; Main
 +
@@ -989,9 +1812,9 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +s093	The post connects PERCEPT's patient-tissue experiments with C2S-Scale and discusses counterfactual analysis and midkine.
 +s094	It attributes its account to the papers and personal communications; its description of an integrated language-model system goes beyond the workflow documented in this PERCEPT preprint.
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/constructed-correct.txt /home/claude/sbcl-rasp/tests/constructed-correct.txt
---- a/tests/constructed-correct.txt	1969-12-31 21:00:00.000000000 -0300
-+++ b/tests/constructed-correct.txt	2026-10-14 00:28:56.191981298 -0300
-@@ -0,0 +1,11 @@
+--- a/tests/constructed-correct.txt
++++ b/tests/constructed-correct.txt
+@@ -0,0 +1,17 @@
 +g09	Its reference list confirms that it cites.
 +g10	Its gene encoder reads the most highly expressed genes at each.
 +g11	The post connects the experiments with the model and discusses.
@@ -1003,6 +1826,412 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +g06	An apple fell from the tree.
 +g07	She was born in 1990 and wrote 76 papers.
 +g08	The price rose from under ten dollars to over twenty.
++g12	It would decide what to do by deducing a conclusion that it should perform a certain act.
++g13	Performing the act would create a new situation, and it would again decide what to do.
++g14	What did you do?
++g15	I know what you did.
++g16	This is what they do.
++g17	Tell me what to do.
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/gap-bad.txt /home/claude/sbcl-rasp/tests/gap-bad.txt
+--- a/tests/gap-bad.txt
++++ b/tests/gap-bad.txt
+@@ -0,0 +1,121 @@
++wq-obj-01	What did you read it?
++wq-obj-02	What did she fix the car yesterday?
++wq-obj-03	Which book did they discuss the paper?
++wq-obj-04	Who did you visit her in Paris?
++wq-obj-05	Whom did the committee examine him?
++wq-obj-06	What will the engineers repair the bridge next week?
++wq-obj-07	Which paper did the reviewers reject it?
++wq-obj-08	What has she been studying it?
++wq-obj-09	What were they carrying the boxes?
++wq-obj-10	How many cells did the researchers count them?
++wq-subj-01	Who did she repair the bridge?
++wq-subj-02	What did the storm cause the delay?
++wq-subj-03	Which student did he write this essay?
++wq-subj-04	How many people did they attend the meeting?
++wq-prep-01	Who did you talk to her?
++wq-prep-02	What are you looking at the picture?
++wq-prep-03	Which drawer did she put the keys in it?
++wq-prep-04	Who was the letter written by him?
++wq-prep-05	What did they argue about the price?
++wq-prep-06	Which city did you come from Rome?
++wq-prep-07	Who did you go to the cinema with them?
++wq-prep-08	What is this tool used for it?
++wq-pied-01	To whom did you send the letter to?
++wq-pied-02	With which tool did he open the box with?
++wq-pied-03	In which room did they hold the meeting in?
++wq-pied-04	About what did they argue about?
++wq-pied-05	From which city did you come from?
++wq-adj-01	Where did you leave the keys there?
++wq-adj-05	Where do you live there?
++wq-aux-01	What did you do the work?
++wq-aux-02	What will they do it next?
++wq-aux-03	What has he done the job?
++wq-aux-04	What are you doing the dishes?
++wq-aux-05	What should we do it about the noise?
++wq-aux-06	What do you have a car?
++wq-aux-07	What does she have a book in her bag?
++emb-q-01	I know what you read it.
++emb-q-02	She asked who they visited him.
++emb-q-03	We wonder which paper the reviewers rejected it.
++emb-q-04	Tell me what you are looking at the picture.
++emb-q-05	He forgot where he left the keys there.
++emb-q-07	I wonder who did he repair the bridge.
++emb-q-09	I asked her what she was studying it.
++emb-q-10	Do you know which city she comes from Rome?
++wh-inf-01	I know what to do it.
++wh-inf-02	She decided what to read the paper.
++wh-inf-03	Tell me which book to buy it.
++wh-inf-04	They asked who to invite him.
++wh-inf-07	Nobody knew what to say it.
++wh-inf-08	I forgot whom to call her.
++wh-inf-09	Show me what to look at the picture.
++wh-inf-10	They could not decide which road to take it.
++rel-obj-01	The book that I read it was long.
++rel-obj-02	The car which she fixed it belongs to her brother.
++rel-obj-03	The man whom we met him was a doctor.
++rel-obj-04	The paper the reviewers rejected it was mine.
++rel-obj-05	I lost the keys that you gave me them.
++rel-obj-06	Here is the report which the committee wrote it.
++rel-obj-07	The students who the professor praised them were happy.
++rel-obj-08	Everything that he said it was true.
++rel-obj-09	The bridge they repaired it last year collapsed.
++rel-obj-10	She described the house that they bought it.
++rel-subj-01	The man who he called me left.
++rel-subj-02	The cells that they survived grew quickly.
++rel-subj-03	A student who she reads every day learns fast.
++rel-subj-04	The drug which it caused the reaction was withdrawn.
++rel-subj-05	People who they live here like the park.
++rel-subj-06	The committee that it wrote the report met today.
++rel-prep-01	The chair that I sat on it broke.
++rel-prep-02	The man you spoke to him is my uncle.
++rel-prep-03	This is the book I told you about it.
++rel-prep-04	The city which she comes from it is small.
++rel-prep-05	The tool he cut the rope with it was sharp.
++rel-prep-06	That is the problem we worried about it.
++rel-prep-07	The friend who I worked with her lives in Rome.
++rel-pied-01	The house in which we lived in burned down.
++rel-pied-02	The man to whom I sent the letter to replied.
++rel-pied-03	The tool with which he cut the rope with was sharp.
++rel-pied-04	The reason for which she resigned for is unclear.
++rel-pied-05	The period during which the cells grew during was short.
++long-01	What did you say that he read it?
++long-02	Who do you think she visited him?
++long-03	Which paper did they claim the reviewers rejected it?
++long-04	What do you believe that the engineers will repair the bridge?
++long-07	The book that I think you read it was long.
++long-08	What did he say that she was looking at the picture?
++long-10	Who did they report that the police arrested him?
++cleft-01	It was the book that I read it.
++cleft-02	It is Mary who she fixed the car.
++cleft-04	It was the engine that he repaired it.
++cleft-05	It is this paper which the reviewers rejected it.
++free-01	What I need it is time.
++free-02	I like what you wrote it.
++free-04	She ate what he cooked it.
++free-05	What they discussed it was the budget.
++tough-01	This book is easy to read it.
++tough-02	The problem was hard to solve it.
++tough-03	That man is difficult to talk to him.
++tough-04	The engine is easy to repair it.
++tough-05	This question is impossible to answer it.
++inf-rel-01	I need a pen to write with it.
++inf-rel-03	We have nothing to say it.
++inf-rel-04	He is looking for a place to live in it.
++compar-01	He reads more books than she writes them.
++compar-02	She bought more apples than he ate them.
++that-trace-01	Who did she say that left?
++that-trace-02	Who do you think that repaired the bridge?
++that-trace-03	Which student did they claim that wrote the essay?
++island-01	What did you meet the man who repaired?
++island-02	Who did you read the book that criticized?
++island-03	What did he eat bread and?
++island-04	Which book did she read the paper and?
++island-05	What did he leave after he read?
++island-06	Who did they laugh because she met?
++island-07	What did the claim that he stole surprise you?
++island-08	Which car did you hear the rumor that she bought?
++valency-01	She repaired.
++valency-02	The committee examined.
++valency-03	They described.
++valency-04	He put the keys.
++valency-05	The reviewers rejected.
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/gap-correct.txt /home/claude/sbcl-rasp/tests/gap-correct.txt
+--- a/tests/gap-correct.txt
++++ b/tests/gap-correct.txt
+@@ -0,0 +1,126 @@
++wq-obj-01	What did you read?
++wq-obj-02	What did she fix yesterday?
++wq-obj-03	Which book did they discuss?
++wq-obj-04	Who did you visit in Paris?
++wq-obj-05	Whom did the committee examine?
++wq-obj-06	What will the engineers repair next week?
++wq-obj-07	Which paper did the reviewers reject?
++wq-obj-08	What has she been studying?
++wq-obj-09	What were they carrying?
++wq-obj-10	How many cells did the researchers count?
++wq-subj-01	Who repaired the bridge?
++wq-subj-02	What caused the delay?
++wq-subj-03	Which student wrote this essay?
++wq-subj-04	How many people attended the meeting?
++wq-subj-05	Who has been reading my notes?
++wq-subj-06	What happened?
++wq-prep-01	Who did you talk to?
++wq-prep-02	What are you looking at?
++wq-prep-03	Which drawer did she put the keys in?
++wq-prep-04	Who was the letter written by?
++wq-prep-05	What did they argue about?
++wq-prep-06	Which city did you come from?
++wq-prep-07	Who did you go to the cinema with?
++wq-prep-08	What is this tool used for?
++wq-pied-01	To whom did you send the letter?
++wq-pied-02	With which tool did he open the box?
++wq-pied-03	In which room did they hold the meeting?
++wq-pied-04	About what did they argue?
++wq-pied-05	From which city did you come?
++wq-adj-01	Where did you leave the keys?
++wq-adj-02	When did the train arrive?
++wq-adj-03	Why did she resign?
++wq-adj-04	How did they solve the problem?
++wq-adj-05	Where do you live?
++wq-adj-06	When will the results appear?
++wq-aux-01	What did you do?
++wq-aux-02	What will they do next?
++wq-aux-03	What has he done?
++wq-aux-04	What are you doing?
++wq-aux-05	What should we do about the noise?
++wq-aux-06	What do you have?
++wq-aux-07	What does she have in her bag?
++emb-q-01	I know what you read.
++emb-q-02	She asked who they visited.
++emb-q-03	We wonder which paper the reviewers rejected.
++emb-q-04	Tell me what you are looking at.
++emb-q-05	He forgot where he left the keys.
++emb-q-06	They explained how the machine works.
++emb-q-07	I wonder who repaired the bridge.
++emb-q-08	Nobody knows what happened.
++emb-q-09	I asked her what she was studying.
++emb-q-10	Do you know which city she comes from?
++wh-inf-01	I know what to do.
++wh-inf-02	She decided what to read.
++wh-inf-03	Tell me which book to buy.
++wh-inf-04	They asked who to invite.
++wh-inf-05	We discussed where to go.
++wh-inf-06	He wondered how to fix the engine.
++wh-inf-07	Nobody knew what to say.
++wh-inf-08	I forgot whom to call.
++wh-inf-09	Show me what to look at.
++wh-inf-10	They could not decide which road to take.
++wh-inf-11	It would decide what to do.
++rel-obj-01	The book that I read was long.
++rel-obj-02	The car which she fixed belongs to her brother.
++rel-obj-03	The man whom we met was a doctor.
++rel-obj-04	The paper the reviewers rejected was mine.
++rel-obj-05	I lost the keys that you gave me.
++rel-obj-06	Here is the report which the committee wrote.
++rel-obj-07	The students who the professor praised were happy.
++rel-obj-08	Everything that he said was true.
++rel-obj-09	The bridge they repaired last year collapsed.
++rel-obj-10	She described the house that they bought.
++rel-subj-01	The man who called me left.
++rel-subj-02	The cells that survived grew quickly.
++rel-subj-03	A student who reads every day learns fast.
++rel-subj-04	The drug which caused the reaction was withdrawn.
++rel-subj-05	People who live here like the park.
++rel-subj-06	The committee that wrote the report met today.
++rel-prep-01	The chair that I sat on broke.
++rel-prep-02	The man you spoke to is my uncle.
++rel-prep-03	This is the book I told you about.
++rel-prep-04	The city which she comes from is small.
++rel-prep-05	The tool he cut the rope with was sharp.
++rel-prep-06	That is the problem we worried about.
++rel-prep-07	The friend who I worked with lives in Rome.
++rel-pied-01	The house in which we lived burned down.
++rel-pied-02	The man to whom I sent the letter replied.
++rel-pied-03	The tool with which he cut the rope was sharp.
++rel-pied-04	The reason for which she resigned is unclear.
++rel-pied-05	The period during which the cells grew was short.
++long-01	What did you say that he read?
++long-02	Who do you think she visited?
++long-03	Which paper did they claim the reviewers rejected?
++long-04	What do you believe that the engineers will repair?
++long-05	Who did she say left?
++long-06	Who do you think repaired the bridge?
++long-07	The book that I think you read was long.
++long-08	What did he say that she was looking at?
++long-09	Where did you say that you left the keys?
++long-10	Who did they report that the police arrested?
++cleft-01	It was the book that I read.
++cleft-02	It is Mary who fixed the car.
++cleft-03	It was in Paris that they met.
++cleft-04	It was the engine that he repaired.
++cleft-05	It is this paper which the reviewers rejected.
++free-01	What I need is time.
++free-02	I like what you wrote.
++free-03	Whoever wins the race gets a prize.
++free-04	She ate what he cooked.
++free-05	What they discussed was the budget.
++tough-01	This book is easy to read.
++tough-02	The problem was hard to solve.
++tough-03	That man is difficult to talk to.
++tough-04	The engine is easy to repair.
++tough-05	This question is impossible to answer.
++inf-rel-01	I need a pen to write with.
++inf-rel-02	She found a book to read.
++inf-rel-03	We have nothing to say.
++inf-rel-04	He is looking for a place to live in.
++inf-rel-05	They brought a knife to cut the bread with.
++compar-01	He reads more books than she writes.
++compar-02	She bought more apples than he ate.
++topic-01	This book, I have never read.
++topic-02	The engine, they repaired last week.
++topic-03	That problem, nobody could solve.
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/gaps.lisp /home/claude/sbcl-rasp/tests/gaps.lisp
+--- a/tests/gaps.lisp
++++ b/tests/gaps.lisp
+@@ -0,0 +1,141 @@
++;;;; gaps.lisp -- how RASP handles gaps: a measurement, not a pass/fail test.
++;;;;
++;;;; Run from the rasp directory, after make:   sbcl --script tests/gaps.lisp
++;;;; (or: make check-gaps).
++;;;;
++;;;; A gap is the place a fronted phrase came from: "What did you read _?",
++;;;; "the chair that I sat on _".  tests/gap-correct.txt holds correct
++;;;; sentences with gaps, tests/gap-bad.txt wrong ones: mostly the same
++;;;; sentences with the gap filled ("What did you read it?"), plus islands,
++;;;; "that" before a subject gap, and verbs left without their object.  An id
++;;;; is CONSTRUCTION-NN; a wrong sentence has the id of the correct one it was
++;;;; made from.  RASP should accept the first and reject the second.
++;;;;
++;;;; The results go to standard output and to tests/gap-results.sexp, as
++;;;; s-expressions: per construction, (construction correct-accepted
++;;;; correct-total bad-rejected bad-total), then every sentence RASP got
++;;;; wrong.  The exit code is always 0.
++
++(defpackage #:rasp-gaps (:use #:common-lisp))
++(in-package #:rasp-gaps)
++
++(declaim (optimize (safety 3) (debug 2) (speed 0)))
++
++(defparameter *root*
++  (truename (merge-pathnames "../" (make-pathname :name nil :type nil
++                                                  :defaults *load-truename*)))
++  "The rasp directory.")
++
++(defparameter *jobs* 8 "How many RASP processes run at once.")
++
++(declaim (ftype (function (string) pathname) path))
++(defun path (relative)
++  (merge-pathnames relative *root*))
++
++(declaim (ftype (function (string) list) read-cases))
++(defun read-cases (name)
++  "The (id . sentence) pairs of tests/NAME, one \"id<TAB>sentence\" a line."
++  (with-open-file (in (path (concatenate 'string "tests/" name)) :external-format :utf-8)
++    (loop for line = (read-line in nil nil)
++          while line
++          for tab = (position #\Tab line)
++          when tab collect (cons (subseq line 0 tab) (subseq line (1+ tab))))))
++
++(declaim (ftype (function (string) string) construction))
++(defun construction (id)
++  "The construction of ID: the id without its last -NN."
++  (let ((dash (position #\- id :from-end t)))
++    (if dash (subseq id 0 dash) id)))
++
++;;; Running RASP, as tests/check.lisp does: a sentence has a full parse
++;;; when RASP sees exactly one sentence and gives it N > 0 parses.
++
++(declaim (ftype (function (string) (or null integer)) parse-count))
++(defun parse-count (line)
++  (let ((semi (search " ; " line)))
++    (when (and semi (plusp (length line)) (char= (char line 0) #\())
++      (let ((space (position #\Space line :end semi :from-end t)))
++        (when space
++          (parse-integer line :start (1+ space) :end semi :junk-allowed t))))))
++
++(declaim (ftype (function (string) t) start-rasp))
++(defun start-rasp (sentence)
++  (let ((process (sb-ext:run-program "/bin/sh"
++                                     (list (namestring (path "scripts/rasp.sh"))
++                                           "-p" "-n 1 -t 20")
++                                     :input :stream :output :stream :error nil
++                                     :wait nil
++                                     :environment (cons "RASP_LISP=sbcl" (sb-ext:posix-environ))
++                                     :external-format :utf-8)))
++    (let ((in (sb-ext:process-input process)))
++      (write-line sentence in)
++      (close in))
++    process))
++
++(declaim (ftype (function (t) boolean) finish-rasp))
++(defun finish-rasp (process)
++  (let ((counts (with-open-stream (out (sb-ext:process-output process))
++                  (loop for line = (read-line out nil nil)
++                        while line
++                        for n = (parse-count line)
++                        when n collect n))))
++    (sb-ext:process-wait process)
++    (sb-ext:process-close process)
++    (and (= (length counts) 1) (plusp (first counts)))))
++
++(declaim (ftype (function (list) list) parse-all))
++(defun parse-all (cases)
++  "For each (id . sentence) of CASES, (id sentence parsed-p)."
++  (let ((results '()))
++    (loop while cases
++          do (let* ((batch (loop repeat *jobs* while cases collect (pop cases)))
++                    (processes (mapcar (lambda (c) (start-rasp (cdr c))) batch)))
++               (loop for c in batch
++                     for p in processes
++                     do (push (list (car c) (cdr c) (finish-rasp p)) results))))
++    (nreverse results)))
++
++;;; The report
++
++(declaim (ftype (function (list list) list) table))
++(defun table (correct bad)
++  "Per construction, in the order of first appearance:
++(construction accepted correct-total rejected bad-total)."
++  (let ((names '()))
++    (dolist (r (append correct bad))
++      (pushnew (construction (first r)) names :test #'string=))
++    (mapcar (lambda (name)
++              (flet ((of (results) (remove-if-not (lambda (r) (string= (construction (first r)) name)) results)))
++                (let ((c (of correct)) (b (of bad)))
++                  (list name
++                        (count-if #'third c) (length c)
++                        (count-if-not #'third b) (length b)))))
++            (nreverse names))))
++
++(let* ((correct (parse-all (read-cases "gap-correct.txt")))
++       (bad (parse-all (read-cases "gap-bad.txt")))
++       (rows (table correct bad))
++       (report
++         `((gaps (date ,(multiple-value-bind (s mi h d mo y) (decode-universal-time (get-universal-time) 0)
++                          (declare (ignore s mi h))
++                          (format nil "~D-~2,'0D-~2,'0D" y mo d)))
++                 (correct-accepted ,(count-if #'third correct) ,(length correct))
++                 (bad-rejected ,(count-if-not #'third bad) ,(length bad)))
++           (by-construction
++            ;; (construction correct-accepted correct-total bad-rejected bad-total)
++            ,@rows)
++           (correct-rejected ,@(loop for r in correct unless (third r) collect (list (first r) (second r))))
++           (bad-accepted ,@(loop for r in bad when (third r) collect (list (first r) (second r)))))))
++  (with-open-file (out (path "tests/gap-results.sexp") :direction :output
++                       :if-exists :supersede :external-format :utf-8)
++    (format out ";;; tests/gap-results.sexp -- written by tests/gaps.lisp (make check-gaps)~%")
++    (let ((*print-case* :downcase) (*print-right-margin* 100))
++      (dolist (part report) (pprint part out) (terpri out))))
++  (let ((*print-case* :downcase))
++    (format t "Correct sentences accepted: ~D of ~D~%" (count-if #'third correct) (length correct))
++    (format t "Wrong sentences rejected:   ~D of ~D~%" (count-if-not #'third bad) (length bad))
++    (format t "~%(construction correct-accepted correct-total bad-rejected bad-total)~%")
++    (dolist (row rows) (format t "~S~%" row))
++    (format t "~%The sentences: tests/gap-results.sexp~%"))
++  (finish-output)
++  (sb-ext:exit :code 0))
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/known-bad-open.txt /home/claude/sbcl-rasp/tests/known-bad-open.txt
 --- a/tests/known-bad-open.txt	1969-12-31 21:00:00.000000000 -0300
 +++ b/tests/known-bad-open.txt	2026-10-14 00:30:10.424210852 -0300
@@ -1011,9 +2240,9 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +b13
 +b19
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/known-bad.txt /home/claude/sbcl-rasp/tests/known-bad.txt
---- a/tests/known-bad.txt	1969-12-31 21:00:00.000000000 -0300
-+++ b/tests/known-bad.txt	2026-10-14 00:28:56.192010081 -0300
-@@ -0,0 +1,27 @@
+--- a/tests/known-bad.txt
++++ b/tests/known-bad.txt
+@@ -0,0 +1,30 @@
 +b01	The authors the lists of gene names ordered by expression.
 +b02	They combined these lists with with biological text and metadata.
 +b03	The model nominated silmitasertib as an of antigen presentation.
@@ -1041,6 +2270,24 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
 +b27	Ranked gene prediction showed more regular scaling than than binned prediction.
 +b29	This is a reuse and extension of the trained representation into into transcriptomics.
 +b30	The paper extends how cells are presented to; its experiments test this input.
++b31	They do the.
++b32	We decided what to do the.
++b33	It would do the of act.
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tests/parc560-changed.txt /home/claude/sbcl-rasp/tests/parc560-changed.txt
+--- a/tests/parc560-changed.txt
++++ b/tests/parc560-changed.txt
+@@ -0,0 +1,11 @@
++; DepBank sentences (numbered from 1) whose analysis sbcl-rasp changed on
++; purpose; tests/parc560-c2s.out holds their new analyses, in this order.
++; check.lisp compares every other sentence with RASP 3.3a's.
++;
++; 2026-11-29, V1/do_gap-r enabled (main verb "do" with its object moved:
++; "what to do", "something P&G would do"):
++304  ; This is something P&G would do with or without Kao: 0 -> 1 parse
++448  ; ... utilities, which often do well during periods ...: 0 -> 1 parse
++465  ; Most often, they do just that, ...: still 0, better fragments
++542  ; ... research that would be done in Canada: 0 -> 1 parse
++543  ; ... but will do so some time ...: still 0, better fragments
 diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/tokenise/token.flex /home/claude/sbcl-rasp/tokenise/token.flex
 --- a/tokenise/token.flex	2020-12-15 16:02:19.000000000 -0300
 +++ b/tokenise/token.flex	2026-10-13 10:25:02.000000000 -0300
@@ -1053,3 +2300,125 @@ diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclud
  
    /* Trailing punctuation: insert blank before, unless ; at end of entity */
  
+diff -ruN '--exclude=third_party' '--exclude=*.out' '--exclude=README' '--exclude=README.rasp-3.3a' '--exclude=README.md' '--exclude=CHANGES.md' '--exclude=docs' '--exclude=.github' '--exclude=.gitignore' '--exclude=morpha.yy.c' '--exclude=check-parc.fasl' pr/rasp3os/valex/convert-valex.lisp /home/claude/sbcl-rasp/valex/convert-valex.lisp
+--- a/valex/convert-valex.lisp
++++ b/valex/convert-valex.lisp
+@@ -0,0 +1,118 @@
++;;;; convert-valex.lisp -- make valex-lrec5.lex, RASP's frame dictionary, from VALEX.
++;;;;
++;;;; VALEX (Korhonen, Krymolowski and Briscoe, LREC 2006; GNU GPL, version 3
++;;;; or later) gives, for 6,397 English verbs, the subcategorization frames
++;;;; each takes (no complement, an object, an object and a prepositional
++;;;; phrase, ...) with their relative frequencies.  Its frames are named as
++;;;; in RASP's grammar (VSUBCAT NP, NONE, NP_PP ...).  Each verb's entry is a
++;;;; file VERB.lex.bz2: a list of #S(EPATTERN ...) records, one per frame,
++;;;; with the corpus evidence (tags and argument heads) besides.
++;;;;
++;;;; This keeps, from lexicon 5 (the most accurate for general text, built
++;;;; from the frames that the ANLT and COMLEX dictionaries confirm and the
++;;;; frequent ones), each record's verb, frame, classes, relative frequency
++;;;; and count, in the same format, so that RASP's reader
++;;;; (prob/code/vsubcat.lsp, read-subcat-scores) takes the result.  Run once,
++;;;; by a maintainer, from the rasp directory, where FOLDER holds VALEX's
++;;;; lexicons/lex-lrec5 (https://ilexir.co.uk/valex/index.html):
++;;;;
++;;;;   sbcl --script valex/convert-valex.lisp FOLDER/lexicons/lex-lrec5
++;;;;
++;;;; bzcat must be on the PATH.  The output, valex/valex-lrec5.lex, is part of
++;;;; VALEX, under its licence (valex/COPYING).
++
++(defpackage #:valex-convert (:use #:common-lisp))
++(in-package #:valex-convert)
++
++(declaim (optimize (safety 3) (debug 2) (speed 0)))
++
++;;; VALEX's records, as vsubcat.lsp defines them; the reader makes one of
++;;; these for each #S(EPATTERN ...)
++(defstruct epattern target subcat classes reliability freqscore relfreq freqcnt
++  dict tltl sltl olt1l olt2l olt3l lrl)
++
++;;; Some records, frames that smoothing added (count 0), have slots without
++;;; values (":TLTL :SLTL :OLT1L :OLT2L NIL"), which the Lisp reader refuses.
++;;; So each record is read slot by slot: only the five kept here, each read
++;;; from the text right after its keyword.
++
++(declaim (ftype (function (pathname) string) entry-text))
++(defun entry-text (file)
++  "The lines of one VALEX file (bzip2, in Latin-1) that hold the slots kept, from bzcat."
++  (let ((process (sb-ext:run-program "bzcat" (list (namestring file))
++                                     :search t :output :stream :error nil :wait nil
++                                     :external-format :latin-1)))
++    (unwind-protect
++         (with-open-stream (in (sb-ext:process-output process))
++           ;; only the lines with the slots kept: the evidence (tags and
++           ;; argument heads, most of a file) is left out, line by line
++           (with-output-to-string (out)
++             (loop for line = (read-line in nil nil)
++                   while line
++                   when (some (lambda (key) (search key line))
++                              '("#S(EPATTERN" ":TARGET" ":SUBCAT" ":CLASSES" ":RELFREQ" ":FREQCNT"))
++                     do (write-line line out))))
++      (sb-ext:process-wait process)
++      (sb-ext:process-close process))))
++
++(declaim (ftype (function (string string fixnum fixnum) t) slot-value-in))
++(defun slot-value-in (text key start end)
++  "The datum after KEY in TEXT between START and END, or NIL."
++  (let ((at (search key text :start2 start :end2 end)))
++    (when at
++      (let ((*package* (find-package '#:valex-convert)) (*read-eval* nil))
++        (values (read-from-string text t nil :start (+ at (length key))))))))
++
++(declaim (ftype (function (pathname) list) read-entry))
++(defun read-entry (file)
++  "The records of one VALEX file, each with its five slots."
++  (let* ((text (entry-text file)) (marker "#S(EPATTERN")
++         (starts (loop for i = (search marker text) then (search marker text :start2 (1+ i))
++                       while i collect i)))
++    (loop for (start next) on starts
++          for end = (or next (length text))
++          for subcat = (slot-value-in text ":SUBCAT" start end)
++          when subcat
++            collect (make-epattern :target (slot-value-in text ":TARGET" start end)
++                                   :subcat subcat
++                                   :classes (slot-value-in text ":CLASSES" start end)
++                                   :relfreq (slot-value-in text ":RELFREQ" start end)
++                                   :freqcnt (slot-value-in text ":FREQCNT" start end)))))
++
++(declaim (ftype (function (t stream) t) write-record))
++(defun write-record (p out)
++  ;; one record a line: without the pretty printer, which breaks long lists
++  (let ((*print-case* :upcase) (*print-pretty* nil) (*package* (find-package '#:valex-convert)))
++    (format out "#S(EPATTERN :TARGET ~S :SUBCAT ~S :CLASSES ~S :RELFREQ ~F :FREQCNT ~D)"
++            (epattern-target p) (epattern-subcat p) (epattern-classes p)
++            (epattern-relfreq p) (epattern-freqcnt p))))
++
++(let* ((args sb-ext:*posix-argv*)
++       (folder (or (second args)
++                   (progn (format *error-output* "Usage: sbcl --script valex/convert-valex.lisp FOLDER/lexicons/lex-lrec5~%")
++                          (sb-ext:exit :code 1))))
++       (files (sort (directory (merge-pathnames "*.lex.bz2" (concatenate 'string (string-right-trim "/" folder) "/")))
++                    #'string< :key #'namestring))
++       (out-path (merge-pathnames "valex-lrec5.lex"
++                                  (make-pathname :name nil :type nil :defaults *load-truename*)))
++       (verbs 0) (records 0))
++  (declare (type fixnum verbs records))
++  (when (null files)
++    (format *error-output* "No VERB.lex.bz2 files in ~A~%" folder)
++    (sb-ext:exit :code 1))
++  (with-open-file (out out-path :direction :output :if-exists :supersede :external-format :latin-1)
++    (format out ";;; valex-lrec5.lex -- the frames of VALEX's lexicon 5, made by convert-valex.lisp:~%")
++    (format out ";;; for each verb, its frames with their relative frequencies.  Part of VALEX~%")
++    (format out ";;; (Korhonen, Krymolowski and Briscoe 2006), under the GNU GPL (valex/COPYING).~%")
++    (dolist (file files)
++      (let ((entry (read-entry file)))
++        (when entry
++          (incf verbs)
++          (write-char #\( out)
++          (loop for (p . more) on entry
++                do (write-record p out)
++                   (incf records)
++                   (when more (format out "~% ")))
++          (format out ")~%")))))
++  (format t "~D verbs, ~D frames: ~A~%" verbs records (namestring out-path))
++  (sb-ext:exit :code 0))

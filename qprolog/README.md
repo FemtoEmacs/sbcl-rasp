@@ -301,7 +301,7 @@ Short version: on classic benchmark code qprolog matches or beats SWI-Prolog; it
 ## 6. Tests, layout, limitations
 
 ```
-sbcl --non-interactive --load tests/basic.lisp          # 93 unit tests; prints "93 tests, 93 passed, 0 failures"
+sbcl --non-interactive --load tests/basic.lisp          # 120 unit tests; prints "120 tests, 120 passed, 0 failures"
 QP_VERBOSE=1 sbcl --non-interactive --load tests/basic.lisp   # ... and one "ok" line per test
 QP_DEBUG=1 sbcl --non-interactive --load tests/basic.lisp     # the same tests on the slow, fully checked build
 ```
@@ -337,6 +337,17 @@ All 15 programs run with `ok=yes`, and query outputs are identical to SWI-Prolog
 * `chat_parser`: the atom `?` is renamed by the translator (`$q?`).
 * `simple_analyzer`: `atom_codes('abc', L)` gives the codes of `ABC`, because atoms are case-folded (quirk 3).
 
+**Fact tables.** A static predicate of 16 clauses or more that are all facts (no body) is not compiled: on
+its first call it is searched as a dynamic predicate is, through a hash index on its first argument, and its
+facts are matched without code of their own (`fact-table-p`, `enter-pred` in `src/runtime.lisp`). Compiling
+costs about 6.5 ms a clause, so a table of thousands of facts took minutes before its first answer: 9,295
+facts of RASP's analyses took 60 s, and VALEX's 44,484 verb frames would have taken minutes; they now take 8 ms
+and 112 ms. The benchmark programs give the same answers, in the same times (29 November 2026). A first
+argument that is a string is not indexed (as before): give a large table a number or an atom first. A
+clause whose first argument is a variable matches every call, so a predicate with one is not hashed; before,
+a dynamic predicate of 8 clauses or more called with an atomic first argument missed such clauses
+(`atomic-key-p`, `src/database.lisp`; tests in `tests/basic.lisp`).
+
 ### Known limitations
 
 * Atom and variable names are case-insensitive (quirks 3–4); `'[]'` and `[]` are the same (quirk 7).
@@ -346,6 +357,8 @@ All 15 programs run with `ok=yes`, and query outputs are identical to SWI-Prolog
 * Standard order is SWI-7-like (Var < Number < String < Atom < Compound), atoms compared case-insensitively;
   variable order is by creation time (implementation-defined).
 * Control terms built at run time and called (`call((A,B))`) are compiled anew each time — slow in tight loops.
+* `aggregate_all(count, G, N)` gives its answer twice (two library clauses match); `findall` with `length`
+  counts once.
 * No modules, no tabling, no `read/1`. `consult/1` translates Prolog text with `pl2lispy` (operators, DCGs and
   `:- dynamic` work; other directives are rejected).
 

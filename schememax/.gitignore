@@ -34,3 +34,6 @@ ttfy/rama.zip
 /tests/filename-completion-test
 
 /schemer-compile
+# the compiler machine code, made by make
+schemer/code-*.cwasm
+schemer/code.stamp

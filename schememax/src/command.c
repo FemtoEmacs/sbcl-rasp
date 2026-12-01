@@ -282,8 +282,13 @@ void scroll_window(int n)
 
 void forward_page()
 {
+	/* the cursor keeps its row in the window; b_row counts from the top
+	 * of the screen, so a lower window's top must come off */
+	int row = curbp->b_row - curwp->w_top;
+	if (row < 0 || row >= curwp->w_rows)
+		row = 0;
 	curbp->b_page = curbp->b_point = upup(curbp, curbp->b_epage);
-	while (0 < curbp->b_row--)
+	while (0 < row--)
 		down();
 	curbp->b_epage = pos(curbp, curbp->b_ebuf);
 }

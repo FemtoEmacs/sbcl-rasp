@@ -9,3 +9,9 @@ g05	He gave her her book.
 g06	An apple fell from the tree.
 g07	She was born in 1990 and wrote 76 papers.
 g08	The price rose from under ten dollars to over twenty.
+g12	It would decide what to do by deducing a conclusion that it should perform a certain act.
+g13	Performing the act would create a new situation, and it would again decide what to do.
+g14	What did you do?
+g15	I know what you did.
+g16	This is what they do.
+g17	Tell me what to do.

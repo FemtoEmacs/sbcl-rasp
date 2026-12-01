@@ -54,7 +54,7 @@ int empty;
 int xml_mode = 0;
 int hard_wrap = 0;
 
-int tok();
+void tok(); /* c2s: void, it returns nothing (-Wreturn-type) */
 %}
 
 %option noyywrap
@@ -110,7 +110,10 @@ abbrev     [[:alpha:]]"."([[:alpha:]]".")+|[[:upper:]]"."|{lcons}+"."|"Gov."|"MM
 ({endmarker}|"."){trail_end}*{ambiquote}?{trail_end}*  {tok(); BEGIN(end_sent_num);}
 <end_sent_num>({lead}|\'|{ambiquote})*/({upper})  {BEGIN(new_sent); tok();}
 <end_sent>({lead}|\'|{ambiquote})*/({upper}|{num})  {BEGIN(new_sent); tok();}
-<end_sent,end_sent_num>.|"\n" {unput(yytext[0]); BEGIN(new_tok);}
+<end_sent>.|"\n" {unput(yytext[0]); BEGIN(new_tok);}
+  /* c2s: after a "." with no blank and no capital, the word goes on (circumscription.pdf),
+     so its next part is not an abbreviation: "pdf." in "circumscription.pdf. We" ends a sentence */
+<end_sent_num>.|"\n" {unput(yytext[0]); BEGIN(INITIAL);}
  
  /*  Remaining issues:  double question mark (??)  */
 
@@ -127,7 +130,7 @@ abbrev     [[:alpha:]]"."([[:alpha:]]".")+|[[:upper:]]"."|{lcons}+"."|"Gov."|"MM
 
 %%
 
-int tok()
+void tok()
 {
  if (YYSTATE==new_sent) {printf("^ "); BEGIN(new_tok); empty = 0;}
  ECHO;

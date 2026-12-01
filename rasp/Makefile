@@ -3,7 +3,8 @@
 # the sources (third_party/) and is built once.
 #
 #   make          build everything into bin/<arch>/
-#   make check    run the tests (tests/check.lisp)
+#   make check    run the tests (tests/check.lisp, facts/check-facts.lisp)
+#   make check-gaps  measure how RASP handles gaps (tests/gaps.lisp)
 #   make clean    remove what make built
 
 ARCH := $(shell uname -m | sed "s/i.86/ix86/")_$(shell uname -s | tr "[:upper:]" "[:lower:]")
@@ -13,7 +14,7 @@ SBCL ?= sbcl
 SBCL_HEAP ?= 4096
 FLEXVER := 2.6.4
 
-.PHONY: all check clean
+.PHONY: all check check-gaps clean
 
 all: $(B)/sentence $(B)/token $(B)/label $(B)/morpha \
      tag/auxiliary_files/seclarge-c2s.lex $(B)/gde-sbcl
@@ -56,6 +57,10 @@ $(B)/gde-sbcl: gde/build-sbcl.lisp $(wildcard gde/cgde/*.lsp gde/cpar/*.lsp prob
 
 check: all
 	$(SBCL) --script tests/check.lisp
+	$(SBCL) --script facts/check-facts.lisp
+
+check-gaps: all
+	$(SBCL) --script tests/gaps.lisp
 
 clean:
 	rm -rf $(B) tag/auxiliary_files/seclarge-c2s.lex
