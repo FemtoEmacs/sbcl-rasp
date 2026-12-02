@@ -291,9 +291,9 @@ Options: $debug $parseval $initforms $logfile $memlimit $nparses $outformat $sub
 
 #+sbcl
 (setq *standard-input*
-        (sb-sys:make-fd-stream 0 :input t :external-format :latin-1 :buffering :full)
+        (sb-sys:make-fd-stream (sb-sys:fd-stream-fd sb-sys:*stdin*) :input t :external-format :latin-1 :buffering :full)
       *standard-output*
-        (sb-sys:make-fd-stream 1 :output t :external-format :latin-1 :buffering :full))
+        (sb-sys:make-fd-stream (sb-sys:fd-stream-fd sb-sys:*stdout*) :output t :external-format :latin-1 :buffering :full))
 
 
 (progn $initforms)
