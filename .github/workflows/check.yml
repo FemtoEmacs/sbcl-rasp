@@ -50,7 +50,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: make flex mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-sbcl
+          install: make flex diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-sbcl
       - name: Build and test native Windows RASP
         run: |
           export RASP_TEST_SHELL="$(cygpath -m /usr/bin/bash.exe)"
@@ -74,7 +74,10 @@ jobs:
           $parserStatus = $LASTEXITCODE
           Write-Host "Parser exit status: $parserStatus"
           $out | Write-Output
-          if ($parserStatus -ne 0 -or -not ($out -match 'ncsubj')) { throw 'RASP failed in Chezweb shell' }
+          if ($parserStatus -ne 0 -or -not ($out -match 'ncsubj')) {
+            'The cats ran.' | & "$dest\bin\bash.exe" --noprofile --norc -c 'export PATH=/bin:/usr/bin; export SHELLOPTS; bash -x "$(cygpath -u "$1")" -d -p "-o gt"' -- $parser
+            throw 'RASP failed in Chezweb shell'
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: rasp-windows-amd64
