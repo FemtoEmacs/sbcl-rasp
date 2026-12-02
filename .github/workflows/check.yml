@@ -71,7 +71,10 @@ jobs:
           $parser = "$env:RUNNER_TEMP\Parser test\sbcl-rasp\rasp\scripts\rasp.sh"
           $env:PATH = "$dest\bin;$env:SystemRoot\System32;$env:SystemRoot"
           $out = 'The cats ran.' | & "$dest\bin\bash.exe" --noprofile --norc -c 'export PATH=/bin:/usr/bin; bash "$(cygpath -u "$1")" -p "-o gt"' -- $parser
-          if ($LASTEXITCODE -ne 0 -or -not ($out -match 'ncsubj')) { throw 'RASP failed in Chezweb shell' }
+          $parserStatus = $LASTEXITCODE
+          Write-Host "Parser exit status: $parserStatus"
+          $out | Write-Output
+          if ($parserStatus -ne 0 -or -not ($out -match 'ncsubj')) { throw 'RASP failed in Chezweb shell' }
       - uses: actions/upload-artifact@v4
         with:
           name: rasp-windows-amd64
