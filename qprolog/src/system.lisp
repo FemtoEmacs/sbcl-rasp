@@ -44,11 +44,14 @@ Standard input and error are inherited; standard output is inherited, or capture
         (return (values (svref o 1) t))))))
 
 ;;; shell(+Command), shell(+Command, ?Status), shell_output(+Command, ?Status, ?Output)
-;;; Command is run by /bin/sh -c.
-(defdet shell (cmd) (eql 0 (run-external "/bin/sh" (list "-c" (text-of cmd)))))
-(defdet shell (cmd status) (unify status (run-external "/bin/sh" (list "-c" (text-of cmd)))))
+;;; Use the configured shell in native Windows SBCL, where /bin/sh is not a native path.
+(defun system-shell ()
+  (or (sb-ext:posix-getenv "RASP_TEST_SHELL") #+win32 "sh" #-win32 "/bin/sh"))
+;;; Command is run by the shell with -c.
+(defdet shell (cmd) (eql 0 (run-external (system-shell) (list "-c" (text-of cmd)))))
+(defdet shell (cmd status) (unify status (run-external (system-shell) (list "-c" (text-of cmd)))))
 (defdet shell_output (cmd status output)
-  (multiple-value-bind (code text) (run-external "/bin/sh" (list "-c" (text-of cmd)) :capture t)
+  (multiple-value-bind (code text) (run-external (system-shell) (list "-c" (text-of cmd)) :capture t)
     (and (unify status code) (unify output text))))
 
 ;;; process_run(+Program, +Args, ?Status)            run Program with the list Args, no shell involved

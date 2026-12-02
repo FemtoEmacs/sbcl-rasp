@@ -168,10 +168,19 @@
 (test (shell "exit 3" ?s) (?s) ((3)))
 (test (shell_output "printf 'a b'" ?s ?o) (?s ?o) ((0 "a b")))
 (test (process_run "printf" ("%s-%s" "x" 7) ((capture ?o)) ?s) (?s ?o) ((0 "x-7")))
+#-win32
 (test (process_run "pwd" () ((cwd "/") (capture ?o)) ?s) (?s ?o) ((0 "/
 ")))
 (test (process_run "sh" ("-c" "printf $V") ((env ("V=hi")) (capture ?o)) ?s) (?s ?o) ((0 "hi")))
-(test (process_run "sh" ("-c" "kill -9 $$") ?s) (?s) ((137)))
+;; MSYS reports a killed process as signal << 8 to its native Windows parent.
+(test (process_run "sh" ("-c" "kill -9 $$") ?s) (?s) (#-win32 (137) #+win32 (2304)))
+#+win32
+(let* ((root (namestring (truename "/")))
+       (expected (format nil "/~a~%" (char-downcase (char root 0)))))
+  ;; Native Windows / names the current drive's root, not MSYS's virtual root.
+  (unless (equal (multiple-value-list (run-external "pwd" nil :directory root :capture t))
+                 (list 0 expected))
+    (error "Windows child working directory does not match its native root")))
 (test (process_run "no-such-program-xyz" () ?s) () ((:error)))
 (test (getenv "PATH" ?p) () (nil))
 (test (getenv "NO_SUCH_VARIABLE_XYZ" ?p) () ())
