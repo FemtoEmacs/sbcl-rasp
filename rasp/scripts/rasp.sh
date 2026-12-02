@@ -107,15 +107,15 @@ fi |
 
 # Find sentence boundaries adding sentence-initial anchors ^, then tokenise.
 
-run_sentence |
-run_token | save_stage "$tempf.token" |
+run_sentence | tr -d '\r' |
+run_token | tr -d '\r' | save_stage "$tempf.token" |
 
 # Tag, either with single tag per word, or with multiple tags for increased
 # robustness if -m command line option specified.
 #
 #  W tag turns on uncapatilised look up as captialised
 
-run_tag |
+run_tag | tr -d '\r' |
 sed "s/&raspsquo;/'/g;" |
 sed "s/&rasprsquo;/\xE2\x80\x99/g;" |
 save_stage "$tempf.tag" |
