@@ -1,25 +1,94 @@
-# Build sbcl-rasp from a clean checkout and run the tests, on Linux and macOS.
-# The machines get only what a user needs: SBCL, a C compiler and make.
-name: check
-
-on:
-  push:
-  pull_request:
-
+name: Build, test and release RASP
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
-  check:
+  unix:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-22.04
+            platform: linux-amd64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+          - os: macos-15-intel
+            platform: macos-intel
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install SBCL
         run: |
-          if [ "$(uname -s)" = Darwin ]; then brew install sbcl cmark-gfm
-          else sudo apt-get update && sudo apt-get install -y sbcl; fi
-      - name: Build
-        run: make
-      - name: Test
-        run: make check
+          if [ "${{ runner.os }}" = macOS ]; then brew install sbcl; else sudo apt-get update && sudo apt-get install -y sbcl; fi
+      - run: make check
+      - run: make -C rasp dist
+      - name: Test the moved parser
+        run: |
+          mkdir -p "$RUNNER_TEMP/Parser test"
+          cp -R build/dist/sbcl-rasp "$RUNNER_TEMP/Parser test/"
+          cd "$RUNNER_TEMP"
+          printf 'The cats ran.\n' | bash './Parser test/sbcl-rasp/rasp/scripts/rasp.sh' -p '-o gt' > result
+          grep -q ncsubj result
+      - name: Archive
+        if: runner.os == 'Linux'
+        run: tar -czf rasp-${{ matrix.platform }}.tar.gz -C build/dist sbcl-rasp
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: rasp-${{ matrix.platform }}
+          path: rasp-${{ matrix.platform }}.tar.gz
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: make flex mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-sbcl
+      - name: Build and test native Windows RASP
+        run: |
+          export RASP_TEST_SHELL="$(cygpath -m /usr/bin/bash.exe)"
+          make check
+          make -C rasp dist
+      - name: Archive
+        shell: pwsh
+        run: Compress-Archive -Path build/dist/sbcl-rasp -DestinationPath rasp-windows-amd64.zip
+      - name: Test with the shell included in Chezweb
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\chezweb.exe"
+          Invoke-WebRequest https://github.com/FemtoEmacs/Femto-Emacs/releases/download/v1.27/Chezweb-Windows-x86_64-Setup.exe -OutFile $setup
+          $dest = "$env:RUNNER_TEMP\Chezweb"
+          $p = Start-Process $setup -ArgumentList @('/S', "/D=$dest") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Chezweb installation failed' }
+          Expand-Archive rasp-windows-amd64.zip -DestinationPath "$env:RUNNER_TEMP\Parser test"
+          $parser = "$env:RUNNER_TEMP\Parser test\sbcl-rasp\rasp\scripts\rasp.sh"
+          $env:PATH = "$dest\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $out = 'The cats ran.' | & "$dest\bin\bash.exe" --noprofile --norc -c 'export PATH=/bin:/usr/bin; bash "$(cygpath -u "$1")" -p "-o gt"' -- $parser
+          if ($LASTEXITCODE -ne 0 -or -not ($out -match 'ncsubj')) { throw 'RASP failed in Chezweb shell' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rasp-windows-amd64
+          path: rasp-windows-amd64.zip
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [unix, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rasp-*
+          path: dist
+          merge-multiple: true
+      - run: sh git/release-rasp.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

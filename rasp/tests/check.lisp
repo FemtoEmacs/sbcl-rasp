@@ -70,7 +70,7 @@
 
 (declaim (ftype (function (string) t) start-rasp))
 (defun start-rasp (sentence)
-  (let ((process (sb-ext:run-program "/bin/sh"
+  (let ((process (sb-ext:run-program (or (sb-ext:posix-getenv "RASP_TEST_SHELL") "/bin/sh")
                                      (list (namestring (path "scripts/rasp.sh"))
                                            "-p" "-n 1 -t 20")
                                      :input :stream :output :stream :error nil
@@ -187,7 +187,7 @@ running *JOBS* processes at a time."
 (declaim (ftype (function () boolean) depbank-identical-p))
 (defun depbank-identical-p ()
   (let ((output (path "bin/depbank-check.out")))
-    (sb-ext:run-program "/bin/sh"
+    (sb-ext:run-program (or (sb-ext:posix-getenv "RASP_TEST_SHELL") "/bin/sh")
                         (list (namestring (path "scripts/rasp_parse.sh")) "-t0")
                         :input (path "prob/greval/DepBank/parc560/test.not-ne.stag.data")
                         :output output :if-output-exists :supersede

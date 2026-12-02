@@ -25,3 +25,6 @@ bkp/
 # Files Claude delivers into the chat, synced here
 /schememax/Claude outputs/
 rasp/tests/gap-results.sexp
+
+# Parser release staging
+/build/

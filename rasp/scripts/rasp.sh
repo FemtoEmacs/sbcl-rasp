@@ -29,14 +29,16 @@
 # ./rasp.sh -m < README > README.parses
 #
 
-RASP=`dirname $0`/..
+RASP=$(cd -- "$(dirname -- "$0")/.." && pwd)
 
 arch=`uname -m | sed "s/i.86/ix86/"`_`uname -s | tr "[:upper:]" "[:lower:]"`
 if [ $arch = ix86_darwin ] && [ `sysctl -n hw.optional.x86_64` = 1 ]; then
     arch=x86_64_darwin;
 fi
 
-tempf=/tmp/`whoami`-`basename $0`-$$
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) arch=x86_64_windows;; esac
+
+tempf=/tmp/`whoami`-$(basename -- "$0")-$$
 
 
 if [ ! -d "$RASP" ]; then
@@ -72,6 +74,19 @@ if [ $debug = "true" ]; then
    parseopts=`echo $parseopts "-d"`
 fi
 
+# Quote default paths: home folders may contain spaces.
+run_sentence() { if [ -n "${rasp_sentence:-}" ]; then $rasp_sentence $xmlinput $hardwrap; else "$RASP/bin/$arch/sentence" $xmlinput $hardwrap; fi; }
+run_token() { if [ -n "${rasp_tokenise:-}" ]; then $rasp_tokenise $wspans; else "$RASP/bin/$arch/token" $wspans; fi; }
+run_tag() {
+ if [ -n "${rasp_tag:-}" ]; then $rasp_tag; else
+  "$RASP/bin/$arch/label" - B1 b C1 N W \
+   t "$RASP/tag/auxiliary_files/slb.trn" d "$RASP/tag/auxiliary_files/seclarge-c2s.lex" \
+   j "$RASP/tag/auxiliary_files/unkstats-seclarge" m "$RASP/tag/auxiliary_files/tags.map" $tagout
+ fi
+}
+run_morph() { if [ -n "${rasp_morph:-}" ]; then $rasp_morph; else "$RASP/bin/$arch/morpha" -atf "$RASP/morph/verbstem.list"; fi; }
+run_parse() { if [ -n "${rasp_parse:-}" ]; then $rasp_parse; else "$RASP/scripts/rasp_parse.sh" $parseopts; fi; }
+
 # XML handling
 if [ "$psilothron" ]; then
   ${rasp_psilothron:-eval $RASP/xml/psilothron.perl $psilothron}
@@ -81,23 +96,18 @@ fi |
 
 # Find sentence boundaries adding sentence-initial anchors ^, then tokenise.
 
-${rasp_sentence:-$RASP/bin/${arch}/sentence $xmlinput $hardwrap} |
-${rasp_tokenise:-$RASP/bin/${arch}/token $wspans} | tee $tempf.token |
+run_sentence |
+run_token | tee "$tempf.token" |
 
 # Tag, either with single tag per word, or with multiple tags for increased
 # robustness if -m command line option specified.
 #
 #  W tag turns on uncapatilised look up as captialised
 
-${rasp_tag:-$RASP/bin/${arch}/label - B1 b C1 N W \
-  t $RASP/tag/auxiliary_files/slb.trn \
-  d $RASP/tag/auxiliary_files/seclarge-c2s.lex \
-  j $RASP/tag/auxiliary_files/unkstats-seclarge \
-  m $RASP/tag/auxiliary_files/tags.map \
-  $tagout} |
+run_tag |
 sed "s/&raspsquo;/'/g;" |
 sed "s/&rasprsquo;/\xE2\x80\x99/g;" |
-tee $tempf.tag |
+tee "$tempf.tag" |
 
 
 # If multiple tags per word add wordforms to tag alternatives, else put
@@ -142,16 +152,16 @@ else
        {printf "%s_%s ",$1,$2}
     }
     END{if (!out) {printf "\n"}}'
-fi | tee $tempf.forms | 
+fi | tee "$tempf.forms" | 
 
 # Morph analyse
 
-${rasp_morph:-$RASP/bin/${arch}/morpha -atf $RASP/morph/verbstem.list} |
-sed 's/ &rasp_colon;/:/g; s/&rasp_underscore;/_/g' | tee $tempf.data |
+run_morph |
+sed 's/ &rasp_colon;/:/g; s/&rasp_underscore;/_/g' | tee "$tempf.data" |
 
 # Run parser
 
-${rasp_parse:-$RASP/scripts/rasp_parse.sh $parseopts}
+run_parse
 
 rasp_status=$?
 
@@ -159,7 +169,7 @@ rasp_status=$?
 # Remove intermediate files
 
 if [ $debug = "false" ]; then
-  rm -rf $tempf.token $tempf.tag $tempf.forms $tempf.data
+  rm -f "$tempf.token" "$tempf.tag" "$tempf.forms" "$tempf.data"
 fi
 
 exit $rasp_status

@@ -49,7 +49,7 @@
   "RASP's output for INPUT (a file), by SCRIPT with ARGS."
   (with-output-to-string (out)
     (with-open-file (in input :external-format :latin-1)
-      (sb-ext:run-program "/bin/sh" (cons (namestring (path script)) args)
+      (sb-ext:run-program (or (sb-ext:posix-getenv "RASP_TEST_SHELL") "/bin/sh") (cons (namestring (path script)) args)
                           :input in :output out :error nil
                           :environment (cons "RASP_LISP=sbcl" (sb-ext:posix-environ))
                           :external-format :latin-1))))

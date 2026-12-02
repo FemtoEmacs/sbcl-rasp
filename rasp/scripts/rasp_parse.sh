@@ -29,7 +29,7 @@
 # ./rasp_parse.sh < ../prob/greval/parc700/test.not-ne.stag.data | more 
 #
 
-RASP=`cd "\`dirname $0\`/.." && pwd`  # c2s: absolute, so the parser image can find prob/patch*.lsp
+RASP=$(cd -- "$(dirname -- "$0")/.." && pwd)
 
 if [ ! -d "$RASP" ]; then
   printf "$0: could not read RASP directory '%s'\n" "$RASP" > /dev/stderr
@@ -42,18 +42,20 @@ then
     arch=x86_64_darwin;
 fi
 
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) arch=x86_64_windows;; esac
+
 # Parser image: Clozure CL (bin/<arch>/gde) or SBCL (bin/<arch>/gde-sbcl).
 # RASP_LISP=sbcl or RASP_LISP=ccl chooses; otherwise use whichever exists, CCL first.
 lisp="${RASP_LISP:-}"
 if [ -z "$lisp" ]; then
-  if [ -f $RASP/bin/${arch}/gde ]; then lisp=ccl; else lisp=sbcl; fi
+  if [ -f "$RASP/bin/${arch}/gde" ]; then lisp=ccl; else lisp=sbcl; fi
 fi
 case $lisp in
   ccl)  gdebin=$RASP/bin/${arch}/gde;;
   sbcl) gdebin=$RASP/bin/${arch}/gde-sbcl;;
   *) printf "$0: RASP_LISP must be ccl or sbcl\n" > /dev/stderr; exit 1;;
 esac
-if [ ! -f $gdebin ]; then
+if [ ! -f "$gdebin" ]; then
   printf "$0: could not find parser executable %s\n" "$gdebin" > /dev/stderr
   exit 1;
 fi
@@ -63,7 +65,7 @@ fi
 debug="false"
 parseval=nil
 initforms=nil
-logfile="/tmp/`whoami`-`basename $0`-log"
+logfile="/tmp/`whoami`-$(basename -- "$0")-log"
 nparses=1
 outformat=""
 subcat=nil
@@ -152,14 +154,20 @@ if [ `expr "$wordlimit" : '[0-9]*$'` -eq 0 ]; then
   exit 1
 fi
 
-if [ $lisp = ccl ]; then
-  gde="$gdebin -b -R $memlimit"
-else
-  gde="$gdebin"
-fi
+run_gde() {
+ if [ "$lisp" = ccl ]; then "$gdebin" -b -R "$memlimit" "$@";
+ else "$gdebin" "$@"; fi
+}
 
-fsh="/tmp/`whoami`-`basename $0`-sh$$"
+fsh="/tmp/`whoami`-$(basename -- "$0")-sh$$"
 
+# Native Windows SBCL needs Windows filenames; the shell uses POSIX names.
+lisp_path() {
+ case $(uname -s) in MINGW*|MSYS*|CYGWIN*) cygpath -m "$1";; *) printf '%s\n' "$1";; esac | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+lisp_rasp=$(lisp_path "$RASP")
+lisp_fsh=$(lisp_path "$fsh")
+lisp_log=$(lisp_path "$logfile")
 cat > "$fsh" <<EOF
 
 #|
@@ -271,7 +279,7 @@ Options: $debug $parseval $initforms $logfile $memlimit $nparses $outformat $sub
       (directory
          (merge-pathnames
             "patch*.lsp" ; c2s: a string, so that SBCL reads * as a wildcard
-            (parse-namestring "$RASP/prob/")))
+            (parse-namestring "$lisp_rasp/prob/")))
       #'string< :key #'namestring))
          
 
@@ -296,9 +304,9 @@ if [ ! -r "$fsh" ]; then
   exit 1
 fi
 
-${gde} -e "(progn
-(load \"$fsh\" :verbose nil)
-(lr1-parse-analysis-trees *standard-input* *standard-output* \"$logfile\")
+run_gde -e "(progn
+(load \"$lisp_fsh\" :verbose nil)
+(lr1-parse-analysis-trees *standard-input* *standard-output* \"$lisp_log\")
 (finish-output *standard-output*)
 (quit))"
 
@@ -308,7 +316,7 @@ parse_status=$?
 # Remove temporary file
 
 if [ $debug = "false" ]; then
-  rm -rf "$fsh"
+  rm -f "$fsh"
 fi
 
 exit $parse_status

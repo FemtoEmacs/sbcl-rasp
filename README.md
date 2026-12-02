@@ -29,6 +29,13 @@ Claude Code, Codex, OpenEvidence algorithmosque probanda. Si quis ex eo
 mercem facere voluerit, ut vendat, distribuat vel ipse utatur, libere faciat.
 
 
+## Install RASP for Chezweb
+
+Download a ready-to-run parser from [Releases](https://github.com/FemtoEmacs/sbcl-rasp/releases/latest).
+Unpack it into your home folder to create `~/sbcl-rasp`, then type
+`M-x toggle-rasp` in Chezweb. Keep the whole folder.
+See [installation and use](INSTALL.md) for the checking keys and system details.
+
 ## Build and test
 
 ```sh
