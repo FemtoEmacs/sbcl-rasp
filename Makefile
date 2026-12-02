@@ -21,6 +21,7 @@ check-gaps: rasp
 	$(MAKE) -C rasp check-gaps
 
 check: rasp
+	sh rasp/tests/crlf-pipeline.sh
 	$(MAKE) -C rasp check
 	cd qprolog && $(SBCL) --dynamic-space-size 4GB --control-stack-size 512MB \
 	    --non-interactive --load tests/basic.lisp

@@ -8,3 +8,4 @@ rasp/facts/*.txt -text
 rasp/valex/*.lex -text
 # Shell scripts shipped to Chezweb must retain Unix line endings.
 rasp/scripts/*.sh text eol=lf
+rasp/tests/*.sh text eol=lf

@@ -167,7 +167,8 @@ fi | save_stage "$tempf.forms" |
 
 # Morph analyse
 
-run_morph |
+# Native Windows tools emit CRLF; the Lisp parser expects LF.
+run_morph | tr -d '\r' |
 sed 's/ &rasp_colon;/:/g; s/&rasp_underscore;/_/g' | save_stage "$tempf.data" |
 
 # Run parser
