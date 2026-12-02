@@ -81,17 +81,21 @@ if [ $debug = "true" ]; then
    parseopts=`echo $parseopts "-d"`
 fi
 
+# Native Windows tools need drive paths even when launched from Cygwin.
+native_rasp=$RASP
+case "$arch" in *_windows) native_rasp=$(cygpath -m "$RASP");; esac
+
 # Quote default paths: home folders may contain spaces.
 run_sentence() { if [ -n "${rasp_sentence:-}" ]; then $rasp_sentence $xmlinput $hardwrap; else "$RASP/bin/$arch/sentence" $xmlinput $hardwrap; fi; }
 run_token() { if [ -n "${rasp_tokenise:-}" ]; then $rasp_tokenise $wspans; else "$RASP/bin/$arch/token" $wspans; fi; }
 run_tag() {
  if [ -n "${rasp_tag:-}" ]; then $rasp_tag; else
   "$RASP/bin/$arch/label" - B1 b C1 N W \
-   t "$RASP/tag/auxiliary_files/slb.trn" d "$RASP/tag/auxiliary_files/seclarge-c2s.lex" \
-   j "$RASP/tag/auxiliary_files/unkstats-seclarge" m "$RASP/tag/auxiliary_files/tags.map" $tagout
+   t "$native_rasp/tag/auxiliary_files/slb.trn" d "$native_rasp/tag/auxiliary_files/seclarge-c2s.lex" \
+   j "$native_rasp/tag/auxiliary_files/unkstats-seclarge" m "$native_rasp/tag/auxiliary_files/tags.map" $tagout
  fi
 }
-run_morph() { if [ -n "${rasp_morph:-}" ]; then $rasp_morph; else "$RASP/bin/$arch/morpha" -atf "$RASP/morph/verbstem.list"; fi; }
+run_morph() { if [ -n "${rasp_morph:-}" ]; then $rasp_morph; else "$RASP/bin/$arch/morpha" -atf "$native_rasp/morph/verbstem.list"; fi; }
 run_parse() { if [ -n "${rasp_parse:-}" ]; then $rasp_parse; else "$RASP/scripts/rasp_parse.sh" $parseopts; fi; }
 
 # XML handling

@@ -30,7 +30,7 @@ The examples go in `~/.chezemax/rasp-correct.scm`.
 In the results, `q` returns to your text and TAB opens a folded heading.
 Type `M-x toggle-rasp` again to turn checking off.
 
-The next Chezweb help update adds `M-x linkgram-help` to reopen the
+Chezweb 1.28 adds `M-x linkgram-help` to reopen the
 instructions for both parsers; leave that page with `q`, `C-c q` or `C-g`.
 
 If you already configured `~/.chezemax/rasp-folder`, Chezweb tries that
