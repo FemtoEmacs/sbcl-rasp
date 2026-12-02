@@ -31,20 +31,27 @@
 
 RASP=$(cd -- "$(dirname -- "$0")/.." && pwd)
 
-arch=`uname -m | sed "s/i.86/ix86/"`_`uname -s | tr "[:upper:]" "[:lower:]"`
-if [ $arch = ix86_darwin ] && [ `sysctl -n hw.optional.x86_64` = 1 ]; then
-    arch=x86_64_darwin;
-fi
+# Chezweb's bundled Windows shell has OSTYPE but does not need uname.
+case "$OSTYPE" in
+ cygwin*|msys*|mingw*) arch=x86_64_windows;;
+ *) arch=`uname -m | sed "s/i.86/ix86/"`_`uname -s | tr "[:upper:]" "[:lower:]"`
+    if [ "$arch" = ix86_darwin ] && [ "$(sysctl -n hw.optional.x86_64)" = 1 ]; then arch=x86_64_darwin; fi;;
+esac
 
-case $(uname -s) in MINGW*|MSYS*|CYGWIN*) arch=x86_64_windows;; esac
-
-tempf=/tmp/`whoami`-$(basename -- "$0")-$$
+tempf=/tmp/${USER:-${USERNAME:-rasp}}-$(basename -- "$0")-$$
 
 
 if [ ! -d "$RASP" ]; then
   printf "%s: could not read RASP directory '%s'\n" "$0" "$RASP" > /dev/stderr
   exit 1
 fi
+
+# Retain intermediate text even in Chezweb's minimal shell, which has awk
+# but may not include tee. All stages here are newline-delimited text.
+save_stage() {
+ if command -v tee >/dev/null 2>&1; then tee "$1";
+ else awk -v file="$1" '{print; print > file}'; fi
+}
 
 # Process any command line options
 
@@ -97,7 +104,7 @@ fi |
 # Find sentence boundaries adding sentence-initial anchors ^, then tokenise.
 
 run_sentence |
-run_token | tee "$tempf.token" |
+run_token | save_stage "$tempf.token" |
 
 # Tag, either with single tag per word, or with multiple tags for increased
 # robustness if -m command line option specified.
@@ -107,7 +114,7 @@ run_token | tee "$tempf.token" |
 run_tag |
 sed "s/&raspsquo;/'/g;" |
 sed "s/&rasprsquo;/\xE2\x80\x99/g;" |
-tee "$tempf.tag" |
+save_stage "$tempf.tag" |
 
 
 # If multiple tags per word add wordforms to tag alternatives, else put
@@ -152,12 +159,12 @@ else
        {printf "%s_%s ",$1,$2}
     }
     END{if (!out) {printf "\n"}}'
-fi | tee "$tempf.forms" | 
+fi | save_stage "$tempf.forms" | 
 
 # Morph analyse
 
 run_morph |
-sed 's/ &rasp_colon;/:/g; s/&rasp_underscore;/_/g' | tee "$tempf.data" |
+sed 's/ &rasp_colon;/:/g; s/&rasp_underscore;/_/g' | save_stage "$tempf.data" |
 
 # Run parser
 

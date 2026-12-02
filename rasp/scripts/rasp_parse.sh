@@ -36,13 +36,12 @@ if [ ! -d "$RASP" ]; then
   exit 1;
 fi
 
-arch=`uname -m | sed "s/i.86/ix86/"`_`uname -s | tr "[:upper:]" "[:lower:]"`
-if [ $arch = ix86_darwin ] && [ `sysctl -n hw.optional.x86_64` = 1 ]; 
-then
-    arch=x86_64_darwin;
-fi
-
-case $(uname -s) in MINGW*|MSYS*|CYGWIN*) arch=x86_64_windows;; esac
+# Chezweb's bundled Windows shell has OSTYPE but does not need uname.
+case "$OSTYPE" in
+ cygwin*|msys*|mingw*) arch=x86_64_windows;;
+ *) arch=`uname -m | sed "s/i.86/ix86/"`_`uname -s | tr "[:upper:]" "[:lower:]"`
+    if [ "$arch" = ix86_darwin ] && [ "$(sysctl -n hw.optional.x86_64)" = 1 ]; then arch=x86_64_darwin; fi;;
+esac
 
 # Parser image: Clozure CL (bin/<arch>/gde) or SBCL (bin/<arch>/gde-sbcl).
 # RASP_LISP=sbcl or RASP_LISP=ccl chooses; otherwise use whichever exists, CCL first.
@@ -65,7 +64,7 @@ fi
 debug="false"
 parseval=nil
 initforms=nil
-logfile="/tmp/`whoami`-$(basename -- "$0")-log"
+logfile="/tmp/${USER:-${USERNAME:-rasp}}-$(basename -- "$0")-log"
 nparses=1
 outformat=""
 subcat=nil
@@ -159,11 +158,11 @@ run_gde() {
  else "$gdebin" "$@"; fi
 }
 
-fsh="/tmp/`whoami`-$(basename -- "$0")-sh$$"
+fsh="/tmp/${USER:-${USERNAME:-rasp}}-$(basename -- "$0")-sh$$"
 
 # Native Windows SBCL needs Windows filenames; the shell uses POSIX names.
 lisp_path() {
- case $(uname -s) in MINGW*|MSYS*|CYGWIN*) cygpath -m "$1";; *) printf '%s\n' "$1";; esac | sed 's/\\/\\\\/g; s/"/\\"/g'
+ case "$arch" in *_windows) cygpath -m "$1";; *) printf '%s\n' "$1";; esac | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 lisp_rasp=$(lisp_path "$RASP")
 lisp_fsh=$(lisp_path "$fsh")
