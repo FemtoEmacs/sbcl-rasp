@@ -46,13 +46,25 @@
 
 (declaim (ftype (function (string list pathname) string) run-rasp))
 (defun run-rasp (script args input)
-  "RASP's output for INPUT (a file), by SCRIPT with ARGS."
-  (with-output-to-string (out)
-    (with-open-file (in input :external-format :latin-1)
-      (sb-ext:run-program (or (sb-ext:posix-getenv "RASP_TEST_SHELL") "/bin/sh") (cons (namestring (path script)) args)
-                          :input in :output out :error nil
-                          :environment (cons "RASP_LISP=sbcl" (sb-ext:posix-environ))
-                          :external-format :latin-1))))
+  "RASP's output for INPUT, with process failures reported as failures."
+  (let ((process (sb-ext:run-program
+                  (or (sb-ext:posix-getenv "RASP_TEST_SHELL") "/bin/sh")
+                  (cons (namestring (path script)) args)
+                  :input input :output :stream :error t :wait nil
+                  :environment (cons "RASP_LISP=sbcl" (sb-ext:posix-environ))
+                  :external-format :latin-1)))
+    (unwind-protect
+         (let ((text (with-output-to-string (out)
+                       (with-open-stream (in (sb-ext:process-output process))
+                         (let ((buffer (make-string 65536)))
+                           (loop for n = (read-sequence buffer in)
+                                 while (plusp n)
+                                 do (write-sequence buffer out :end n)))))))
+           (sb-ext:process-wait process)
+           (unless (eql (sb-ext:process-exit-code process) 0)
+             (error "RASP failed for ~A (status ~A)" input (sb-ext:process-exit-code process)))
+           text)
+      (sb-ext:process-close process))))
 
 (declaim (ftype (function (string) pathname) sentences-file))
 (defun sentences-file (name)
@@ -178,6 +190,7 @@ can share one qprolog database."
          (want (tokens output))
          (got (tokens rebuilt))
          (diff (mismatch want got :test #'equalp)))
+    (when (null sentences) (error "RASP returned no sentences for corpus ~A" name))
     (dolist (f facts) (when (string= (symbol-name (car (second f))) "NODE") (check-node-shape (second f))))
     (with-open-file (out (merge-pathnames (concatenate 'string name ".facts") *work*)
                          :direction :output :if-exists :supersede :external-format :latin-1)
