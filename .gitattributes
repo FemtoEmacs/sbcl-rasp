@@ -1,2 +1,7 @@
 # Preserve the checked-in bytes of RASP's grammar models on Windows.
 rasp/prob/data/* -text
+# The test oracle and corpus files must also keep their recorded bytes.
+rasp/tests/*.txt -text
+rasp/tests/*.out -text
+rasp/prob/greval/** -text
+rasp/facts/*.txt -text
