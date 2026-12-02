@@ -6,6 +6,10 @@
 set -e
 cd "$(dirname "$0")/.."
 
+# Keep the required verification ahead of every commit and push.
+make check
+
+
 if [ -n "$1" ]; then
     msgfile=$(mktemp); printf '%s\n' "$1" > "$msgfile"
 elif [ -s git/next-commit.txt ]; then

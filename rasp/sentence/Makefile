@@ -18,4 +18,4 @@ FLEXOPT =
 
 %: $(HERE)%.yy.c
 	$(CC) $(CCOPT) -o $@ $<
-	strip $@
+	if [ -f "$@.exe" ]; then strip "$@.exe"; else strip "$@"; fi
