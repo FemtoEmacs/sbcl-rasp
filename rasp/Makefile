@@ -56,7 +56,7 @@ $(B)/token: tokenise/token.flex enc/charclasses.flex $(B)/flex
 $(B)/morpha: morph/morpha.lex enc/charclasses.flex $(B)/flex
 	$(MAKE) -C $(B) -f ../../morph/Makefile morpha
 
-$(B)/label: $(wildcard tag/src/*.c tag/src/*.h) tag/Makefile | $(B)
+$(B)/label: $(wildcard tag/src/*.c tag/src/*.h) tag/database/common/db.h tag/Makefile | $(B)
 	$(MAKE) -C $(B) -f ../../tag/Makefile label
 
 # The tagger's dictionary: the original word list plus our additions.

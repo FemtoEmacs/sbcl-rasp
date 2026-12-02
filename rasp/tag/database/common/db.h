@@ -12,6 +12,7 @@
 
 #ifndef __NO_SYSTEM_INCLUDES
 #include <sys/types.h>
+#include <stdint.h>
 
 #include <stdio.h>
 #endif
